@@ -2,7 +2,7 @@
 param([string]$Cel = '')
 $ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $me = $PSScriptRoot; $pv = Split-Path -Parent $me; $src = Split-Path -Parent $pv; $top = Split-Path -Parent $src; $inst = "$top\VODKA-RDNA"; $z = 'C:\Users\' + $env:USERNAME + '\Desktop\port\_zrodla'
-$v = '0.1.0'; $rel = if ($Cel) { $Cel } else { "$top\Wydanie" }; $out = "$rel\ProjectVice"
+$v = '0.1.5'; $rel = if ($Cel) { $Cel } else { "$top\Wydanie" }; $out = "$rel\ProjectVice"
 foreach ($x in $out, "$rel\ProjectVice-$v.zip", "$rel\ProjectVice-$v-source.zip", "$rel\ProjectVice-setup.exe", "$rel\SHA256.txt") { if (Test-Path $x) { Remove-Item -Recurse -Force $x } }
 New-Item -ItemType Directory -Force "$out\licenses", "$out\scripts" | Out-Null
 Copy-Item "$src\target-wydanie\release\vodka.exe" "$out\ProjectVice.exe"; Copy-Item "$src\launcher\src-tauri\target-wydanie\release\larp-launcher.exe" "$out\ProjectVice-Launcher.exe"

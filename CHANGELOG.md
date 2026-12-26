@@ -1,5 +1,14 @@
 # Changelog
 
+## ProjectVice 0.1.5
+
+- New launcher: a start screen with the logo, quick settings and what you have done so far; the settings have their list at the side and say what each one does.
+- Players: a name (the game shows it too), saves of their own, a picture, launcher color, background, language and F9 look. Saves made before belong to the first player.
+- Achievements: kept on this PC, shown in the game with a sound (three to choose from) and listed by name in the launcher.
+- Play time and the average frame rate of the last game.
+- New F9 counter: any place on the screen, 70 to 200%. The one from 0.1.0 is still there as Classic.
+- Polish: the descriptions that were still in English.
+
 ## ProjectVice 0.1.0
 
 The first release under its own version, from vodka-rdna 1.5.0-pre.2. No shader is translated again.
