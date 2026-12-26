@@ -1,0 +1,82 @@
+html, body {
+  margin: 0;
+  background: #0a0a0b;
+}
+
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, var(--bg-elevated, #121214), var(--bg, #0a0a0b) 55%);
+  opacity: 1;
+}
+
+.boot-splash-lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.boot-splash-mark {
+  display: block;
+  width: 150px;
+  height: 122px;
+  overflow: visible;
+}
+
+.boot-splash-word {
+  font: italic 900 34px/1 Archivo, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: var(--fg, #f4f4f5);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .boot-splash:not(.is-playing) .boot-splash-mark path,
+  .boot-splash:not(.is-playing) .boot-splash-word {
+    opacity: 0;
+  }
+}
+
+/* The bar runs to 96% on its own; the last part waits for the launcher (.is-leaving). */
+@property --boot {
+  syntax: '<integer>';
+  inherits: true;
+  initial-value: 0;
+}
+.boot-splash-word { font-style: normal; letter-spacing: 0; }
+.boot-splash-bar {
+  width: min(340px, 60vw);
+  height: 4px;
+  margin-top: 26px;
+  border-radius: 2px;
+  background: var(--border, #29292e);
+  overflow: hidden;
+}
+.boot-splash-bar i {
+  display: block;
+  height: 100%;
+  width: calc(var(--boot) * 1%);
+  border-radius: 2px;
+  background: var(--accent, #e42539);
+  box-shadow: 0 0 14px var(--accent, #e42539);
+}
+.boot-splash-foot {
+  display: flex;
+  justify-content: space-between;
+  width: min(340px, 60vw);
+  min-height: 18px;
+  margin-top: -6px;
+  color: var(--fg-muted, #a6a6ae);
+  font: 500 13px/18px Archivo, system-ui, sans-serif;
+}
+.boot-splash-pct { font-weight: 700; font-variant-numeric: tabular-nums; }
+.boot-splash-pct::after { counter-reset: boot var(--boot); content: counter(boot) '%'; }
+@media (prefers-reduced-motion: no-preference) {
+  .boot-splash.is-playing { animation: boot-run 2600ms cubic-bezier(0.3, 0.1, 0.3, 1) forwards; }
+  @keyframes boot-run { 0% { --boot: 0; } 35% { --boot: 38; } 60% { --boot: 64; } 100% { --boot: 96; } }
+}

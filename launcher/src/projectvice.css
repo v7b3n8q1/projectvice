@@ -1,0 +1,161 @@
+/* ProjectVice's own layout over the inherited styles: the pages in a side rail, upright shapes,
+ * section tabs as pills, presets with a level meter. Colours still follow the theme tokens. */
+:root {
+  --sk: 0deg;
+  --rail: 108px;
+  --wide: 1320px;
+  --inset: clamp(16px, 2.6vw, 44px);
+  --side: clamp(236px, 25vw, 320px);
+  --slab: linear-gradient(135deg, color-mix(in srgb, var(--accent), white 10%), color-mix(in srgb, var(--accent), black 18%));
+}
+/* ---- frame: rail at the side, everything else beside it */
+.app-frame {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: 34px auto auto minmax(0, 1fr);
+}
+.app-frame > .titlebar { z-index: 6; height: 34px; }
+.app-frame > .top { grid-column: 1; grid-row: 1 / -1; }
+.app-frame > .actionbar { grid-column: 2; grid-row: 2; }
+.app-frame > .tabs { grid-column: 2; grid-row: 3; }
+.app-frame > .canvas { grid-column: 2; grid-row: 4; min-width: 0; }
+/* ---- rail */
+.app-frame .top {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+  min-height: 0;
+  padding: 20px 10px 14px;
+  background: var(--panel);
+  border-inline-end: 1px solid var(--border);
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+.top .brand { flex-direction: column; align-items: center; gap: 9px; margin: 0 0 22px; padding-inline: 0; }
+.top .brand .brand-mark { width: 50px; height: 41px; aspect-ratio: auto; }
+.top .brand b, .top.compact-links .brand b { display: block; font: 800 13.5px/1 Archivo, system-ui; font-stretch: 108%; letter-spacing: 0; }
+.top .nav, .top.compact-links .nav { flex-direction: column; gap: 4px; height: auto; max-width: none; padding: 0; overflow: visible; }
+.top .nv, .top.compact-links .nv {
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  height: 66px;
+  padding: 0 4px;
+  border-radius: 10px;
+  font: 600 12.5px/1 Archivo, var(--font-sans);
+  font-stretch: 100%;
+  text-align: center;
+  text-transform: none;
+}
+.top .nv svg { width: 21px; height: 21px; flex: none; opacity: 0.8; }
+.top .nv:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.top .nv[aria-selected='true'] { color: var(--fg); background: none; }
+.top .nv[aria-selected='true'] svg { color: var(--accent); opacity: 1; }
+.top .slab {
+  inset: 0 0 auto;
+  width: auto;
+  height: var(--h, 66px);
+  transform: translateY(var(--y, 0));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.top .badge { position: absolute; inset: 6px 14px auto auto; margin: 0; }
+.app-frame .pv-by { align-items: center; gap: 3px; padding: 12px 0 0; border-top: 1px solid var(--border); white-space: normal; text-align: center; }
+.pv-by strong { font-size: 12px; }
+.pv-by .link-btn { color: var(--fg-muted); text-align: start; font-weight: 500; text-decoration: none; }
+.pv-by .link-btn:hover { color: var(--fg); text-decoration: underline; }
+/* ---- section tabs: pills */
+.app-frame .tabs { height: 58px; align-items: center; gap: 10px; border: 0; padding-block: 12px 6px; }
+.app-frame .tab-track { gap: 2px; margin: 0; }
+.app-frame .tabs .search-wrap { width: 168px; }
+.app-frame .tab { height: 32px; padding: 0 11px !important; border-radius: 16px; font-size: 14px; z-index: 1; }
+.app-frame .tab:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.app-frame .tab[aria-selected='true'] { background: none; }
+.app-frame .ul { inset-block: 0; height: auto; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-strong); }
+/* ---- presets: equal tiles with a level meter */
+/* ---- the PC and the button that picks for it */
+.match { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; padding: 16px 18px; border-radius: 12px; background: linear-gradient(100deg, color-mix(in srgb, var(--accent) 17%, var(--panel)), var(--panel) 62%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, var(--border)); }
+.match.on { background: var(--panel); box-shadow: inset 0 0 0 1px var(--border); }
+.match-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.match.on .match-icon { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.match-icon svg { width: 22px; height: 22px; }
+.match > div { flex: 1; min-width: 0; }
+.match h2 { margin: 0 0 3px; font: 800 17px/1.2 Archivo, var(--font-sans); font-stretch: 104%; }
+.match p { margin: 0; color: var(--fg-muted); font-size: 14px; line-height: 1.4; }
+.match .match-pc { margin-top: 4px; color: var(--fg); font-weight: 600; font-size: 13px; }
+.match .btn { flex: none; height: 42px; padding-inline: 20px; border-radius: 9px; }
+.app-frame .looks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; padding: 0; }
+.looks .look, .looks .look.custom {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 74px;
+  padding: 13px 13px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition: background-color 0.15s, box-shadow 0.15s, transform 0.15s var(--ease);
+}
+.looks button.look:hover:enabled { background: var(--surface); transform: translateY(-2px); }
+.looks .look[aria-checked='true'], .looks button.look[aria-checked='true']:hover:enabled, .looks .look.custom[aria-checked='true'] {
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  color: var(--fg);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  transform: none;
+}
+.looks .look.custom:not([aria-checked='true']) { background: none; box-shadow: none; outline: 1px dashed var(--border-strong); outline-offset: -1px; }
+.app-frame .look span { transform: none; font: 700 15px/1.2 Archivo, var(--font-sans); font-stretch: 104%; letter-spacing: 0; overflow-wrap: normal; }
+.look .lvl { display: flex; gap: 4px; }
+.look .lvl i { flex: 1; height: 4px; border-radius: 2px; background: var(--border-strong); }
+.look .lvl i.on { background: var(--fg-muted); }
+.look[aria-checked='true'] .lvl i.on { background: var(--accent); }
+/* ---- upright everywhere */
+#row-console .seg-btn > *, .fact-mark svg, #topbar-launch > * { transform: none; }
+#launch-more svg { transform: none; }
+.app-frame h1, .verdict h1, .page-head h1 { font-size: 22px; font-stretch: 104%; }
+/* ---- Play and what the launcher is doing, across the top */
+.app-frame .actionbar { height: 68px; min-height: 68px; margin-inline: var(--inset); padding-inline: 16px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); flex-direction: row-reverse; }
+.app-frame .actionbar .launch-group { order: 1; margin: 0; }
+.app-frame .actionbar .rail-update-btn { height: 40px; padding: 0 12px; align-items: center; background: none; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.app-frame #launch-menu { top: 108px; bottom: auto; }
+.app-frame #update-menu { top: 108px; bottom: auto; }
+#topbar-launch, #launch-more { height: 46px; border-radius: 10px; box-shadow: none; }
+.launch-group #topbar-launch { border-start-end-radius: 3px; border-end-end-radius: 3px; }
+.launch-group #launch-more { border-start-start-radius: 3px; border-end-start-radius: 3px; }
+#topbar-launch { min-width: 168px; font: 800 18px/1 Archivo, var(--font-sans); font-stretch: 106%; text-transform: none; }
+#topbar-launch svg { width: 18px; height: 18px; }
+#topbar-launch:not(:disabled):hover { filter: brightness(1.12); }
+#topbar-launch:not(:disabled):active { transform: scale(0.98); }
+/* ---- small windows: the rail keeps only its icons */
+@media (max-width: 940px) {
+  :root { --rail: 66px; }
+  .app-frame .top { padding-inline: 8px; }
+  .top .brand { padding-inline: 4px; }
+  .top .brand .brand-mark { width: 42px; height: 34px; }
+  .top .brand b, .top.compact-links .brand b, .top .nv-label, .app-frame .pv-by { display: none; }
+  .top .nv, .top.compact-links .nv { height: 48px; padding: 0; }
+  .match { flex-wrap: wrap; }
+  .top .badge { position: absolute; inset: 2px 2px auto auto; }
+  .app-frame .looks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .looks .look, .looks button.look:hover:enabled { transition: none; transform: none; }
+}
+
+/* ---- this version's own: the notice while settings are locked, the version without a caption */
+.pv-lock { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; padding: 8px 8px 8px 14px; border-radius: 9px; background: color-mix(in srgb, var(--warn) 9%, transparent); font-size: 14px; }
+.pv-lock > span { display: flex; align-items: center; gap: 8px; }
+.pv-lock svg { width: 16px; height: 16px; flex: none; color: var(--warn); }
+
+/* Six tiles (an RX 6000 card has a preset of its own): two rows of three. */
+.looks:has(> :nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* the resolution typed by the player, under its list */
+.app-frame .setting-control-cell.has-custom-resolution { flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 6px; padding-block: 7px; }
+.app-frame .has-custom-resolution .revert-btn { display: none; }
+.app-frame input.custom-resolution { flex: none; width: 226px; max-width: 100%; height: 34px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--fg); font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; cursor: text; }
+.app-frame input.custom-resolution:focus { border-color: var(--accent); }
+.app-frame input.custom-resolution[aria-invalid] { border-color: var(--danger, #e5484d); }
