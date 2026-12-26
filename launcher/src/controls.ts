@@ -396,6 +396,7 @@ export const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'graphics', label: 'Graphics' },
   { id: 'display', label: 'Display' },
   { id: 'controls', label: 'Controls' },
+  { id: 'overlay', label: 'F9 counter' },
   { id: 'game', label: 'Game' },
   { id: 'launcher', label: 'Launcher' },
   { id: 'advanced', label: 'Advanced' },
@@ -735,11 +736,22 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'always', label: 'Always' },
     { value: 'off', label: 'Off' },
   ],
+  panel_style: [
+    { value: 'default', label: 'New', matches: ['default', 'new'] },
+    { value: 'classic', label: 'Classic' },
+  ],
+  achievement_sound: [
+    { value: 'default', label: 'Variant 1', matches: ['default', '1'] },
+    { value: '2', label: 'Variant 2' },
+    { value: '3', label: 'Variant 3' },
+    { value: 'off', label: 'Off' },
+  ],
   panel_position: [
     { value: 'default', label: 'Top left', matches: ['default', 'top-left'] },
     { value: 'top-right', label: 'Top right' },
     { value: 'bottom-left', label: 'Bottom left' },
     { value: 'bottom-right', label: 'Bottom right' },
+    { value: 'custom', label: 'Custom' },
   ],
   neural_style: [
     { value: 'default', label: 'Standard', matches: ['default', 'standard'] },
@@ -970,7 +982,7 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
 
 // Use the backend's discrete choices. Population steps are intentionally uneven.
 export const percentageKeys = new Set([
-  'draw_scale', 'crowd_density', 'traffic_density', 'panel_scale', 'menu_scale', 'overlay_opacity', 'left_stick_sensitivity', 'right_stick_sensitivity',
+  'draw_scale', 'crowd_density', 'traffic_density', 'panel_scale', 'menu_scale', 'overlay_opacity', 'achievement_volume', 'left_stick_sensitivity', 'right_stick_sensitivity',
 ])
 
 export function percentageSlider(choices: string[], value: string, fallback = '100%') {

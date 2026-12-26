@@ -1,6 +1,7 @@
 import { graphicsPresets, matchedPreset, matchesPreset } from './graphics-presets'
 import { graphicsSummary } from './pages/play'
 import { icons, pathsReady } from './controls'
+import { homeChips, homeLinks } from './pages/home'
 import { firstRunPlayHint, firstRunReady } from './pages/first-run'
 import { listSeparator, t } from './i18n'
 import { updateShaderDrawer } from './pages/play'
@@ -12,11 +13,11 @@ import { updateMenu } from './updates'
 
 function actionbar(): string {
   return `<footer class="actionbar">
-    ${updateMenu()}
     <button type="button" class="foot-status" id="foot-status" data-action="rail-status" title="${tx('Show details')}" hidden>
       <strong id="rail-status-text"></strong>
       <span id="rail-status-detail"></span>
     </button>
+    ${homeChips()}
     <div class="shader-progress" id="shader-progress" hidden>
       <div><span id="shader-pct" class="shader-pct">…</span><span id="shader-eta"></span></div>
       <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="${tx('Shader preparation progress')}">
@@ -27,7 +28,9 @@ function actionbar(): string {
       <input type="checkbox" id="play-after">${tx('Play when done')}
     </label>
     <div class="key-hints" id="key-hints"></div>
-    <div class="launch-group">
+    ${homeLinks()}
+    ${updateMenu()}
+    <div id="launch-place"><div class="launch-group">
       <button type="button" class="btn primary btn-launch" id="topbar-launch" data-action="topbar-launch" disabled>
         ${icons.play}<span>${tx('Play')}</span>
       </button>
@@ -39,7 +42,7 @@ function actionbar(): string {
         <button type="button" data-jump-settings="game">${icons.settings}${tx('Launch options')}</button>
         <button type="button" data-tab="Mods">${icons.mods}${tx('Mods')}</button>
       </div>
-    </div>
+    </div></div>
   </footer>`
 }
 

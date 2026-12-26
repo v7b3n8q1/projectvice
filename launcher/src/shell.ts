@@ -64,11 +64,20 @@ import { drawCoreMismatch } from './core-pairing'
 import { type ProcessKind, type Tab } from './types'
 import { esc } from './ui'
 import { connectViews, type Page } from './views'
+import { sunset, smallLogo } from './scene'
+import { sideMenu, sidePages } from './side'
+import { homePage } from './pages/home'
+import { achievementsPage } from './pages/achievements'
+import { playersPage } from './pages/players'
+import { playerChip } from './players'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 const pages: Record<Tab, { label: string; icon: string; page: Page }> = {
   Play: { label: 'Play', icon: icons.play, page: playPage },
+  Home: { label: 'Home', icon: icons.play, page: homePage },
+  Players: { label: 'Players', icon: icons.settings, page: playersPage },
+  Achievements: { label: 'Achievements', icon: icons.check, page: achievementsPage },
   Settings: { label: 'Settings', icon: icons.settings, page: settingsPage },
   Saves: { label: 'Saves', icon: icons.folder, page: savesPage },
   Mods: { label: 'Mods', icon: icons.mods, page: modsPage },
@@ -157,7 +166,7 @@ function getTopbarSubtitle(): string {
       return t('Changes apply the next time you play.')
     case 'Saves':
       return t('ProjectVice backs up your saves before every import or update.')
-    case 'Logs':
+    default:
       return ''
   }
 }
@@ -184,14 +193,14 @@ function updatePaletteTrigger(): void {
 
 function updateSystemBadge(): void {
   const badge = el('nav-badge-system')
-  const tab = el('tab-System')
+  const tab = el('tab-Settings')
   if (!badge || !tab) return
   const checks = state.setupChecks.filter(check => check.status === 'bad' || check.status === 'warn').length
   const runtimes = state.runtimesChecked ? selectedRuntimes().pending.length : 0
   badge.hidden = checks + runtimes === 0
   badge.textContent = String(checks + runtimes)
   if (badge.hidden) {
-    tab.title = t('System')
+    tab.title = t('Settings')
     tab.removeAttribute('aria-description')
   } else {
     const detail = t('PC checks needing attention · {0} · Runtimes pending · {1}', checks, runtimes)
@@ -209,7 +218,7 @@ function updateChrome(): void {
   if (pane) pane.inert = state.editingProfile || state.updateInstalling
   syncRunnerControls()
   for (const btn of document.querySelectorAll<HTMLButtonElement>('.nav [role="tab"][data-tab]')) {
-    const selected = btn.dataset.tab === primaryTab()
+    const selected = btn.dataset.tab === (sidePages.includes(state.tab) ? 'Settings' : primaryTab())
     btn.setAttribute('aria-selected', String(selected))
     btn.tabIndex = selected ? 0 : -1
   }
@@ -406,13 +415,19 @@ function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccen
   scheduleColorSave()
 }
 
-const primary: Tab[] = ['Settings', 'Saves', 'Mods', 'System']
+const primary: Tab[] = ['Home', 'Settings', 'Mods', 'Achievements']
 const subTabs: Partial<Record<Tab, string[]>> = {
   System: ['Health', 'Runtimes', 'Logs'],
 }
 
+/** The page, with the ones that open inside another counted as that one. */
 function primaryTab(): Tab {
-  return state.tab === 'Logs' ? 'System' : state.tab === 'Play' ? 'Settings' : state.tab
+  return state.tab === 'Logs' ? 'System' : state.tab === 'Play' ? 'Home' : state.tab
+}
+
+/** The button of this page: in the top bar, or in the list at the side of the settings. */
+function tabButton(): string {
+  return (sidePages.includes(state.tab) ? 'side-' : 'tab-') + primaryTab()
 }
 
 function sectionTabs(): string {
@@ -511,12 +526,31 @@ export function navigate(event: KeyboardEvent): boolean {
   return true
 }
 
+function drawSide(): void {
+  const side = el('side')
+  if (!side) return
+  side.hidden = !sidePages.includes(state.tab)
+  const html = side.hidden ? '' : sideMenu()
+  if (html) replaceContent(side, html)
+  else side.replaceChildren()
+}
+
+function parkLaunch(leaving = false): void {
+  const group = document.querySelector('.launch-group')
+  const home = (leaving ? null : el('home-play')) ?? el('launch-place')
+  if (group && home && group.parentElement !== home) home.append(group)
+}
+
 function renderPane(): void {
   const canvas = el('canvas')
   const pane = el('pane')
   if (!canvas || !pane) return
-  if (state.tab === 'Play' && !state.firstRunPending) state.tab = 'Settings'
+  if (state.tab === 'Play' && !state.firstRunPending) state.tab = 'Home'
   canvas.dataset.screen = state.tab
+  el('app-frame')?.setAttribute('data-screen', state.tab)
+  drawSide()
+  // Play lives in the bar at the bottom, and on the start screen under the name.
+  parkLaunch(true)
   canvas.dataset.sub = state.subTab
   const sub = el('section-tabs')!
   // Keep the track mounted so the underline can slide and focus survives refreshes.
@@ -534,13 +568,14 @@ function renderPane(): void {
   sub.hidden = !sub.innerHTML
 
   canvas.classList.toggle('is-console', state.tab === 'Logs')
-  pane.setAttribute('aria-labelledby', 'tab-' + primaryTab())
+  pane.setAttribute('aria-labelledby', tabButton())
 
   const { page } = pages[state.tab]
   const html = page.render()
   if (page.restoreFocus) replaceContent(pane, html)
   else pane.innerHTML = html
   page.mounted?.()
+  parkLaunch()
 
   updateChrome()
 }
@@ -622,6 +657,9 @@ function normalizeTab(value: string): Tab {
     case 'Runtimes': return 'System'
     case 'Console': return 'Logs'
     case 'Play':
+    case 'Home':
+    case 'Players':
+    case 'Achievements':
     case 'Settings':
     case 'Saves':
     case 'Mods':
@@ -632,9 +670,10 @@ function normalizeTab(value: string): Tab {
 }
 
 function selectTab(destination: string, focus = false): void {
-  const next = destination === 'Play' && !state.firstRunPending ? 'Settings' : normalizeTab(destination)
+  const next = destination === 'Play' && !state.firstRunPending ? 'Home' : destination === 'Home' && state.firstRunPending ? 'Play' : normalizeTab(destination)
   const sub = destination === 'Runtimes' ? 'Runtimes' : destination === 'Setup' ? 'Health'
     : next === state.tab ? state.subTab : next === 'Logs' ? 'Logs' : subTabs[next]?.[0] ?? ''
+  const fromList = !!document.activeElement?.closest?.('.side-list .tab')
   if (state.tab !== next || sub !== state.subTab) {
     state.subTab = sub
     state.tab = next
@@ -643,7 +682,7 @@ function selectTab(destination: string, focus = false): void {
     renderPane()
     const canvas = el('canvas')
     if (canvas) canvas.scrollTop = 0
-    if (state.tab === 'Settings' || state.tab === 'Play') void refreshSettings()
+    if (state.tab === 'Settings' || state.tab === 'Play' || state.tab === 'Home') void refreshSettings()
     if (state.tab === 'System') {
       void refreshPcChecks().then(updateSystemBadge)
       if (!state.runtimeBusy && !state.runtimeAuto?.active) void refreshRuntimes()
@@ -651,7 +690,7 @@ function selectTab(destination: string, focus = false): void {
     if (state.tab === 'Saves') void refreshSaveSources()
     if (state.tab === 'Mods') void refreshMods()
   }
-  if (focus) el('tab-' + primaryTab())?.focus()
+  if (focus || (fromList && sidePages.includes(state.tab))) el(tabButton())?.focus()
   if (destination === 'Runtimes' && focus) el('runtime-section')?.scrollIntoView({ block: 'start' })
   if (destination === 'Setup') {
     const canvas = el('canvas')
@@ -994,14 +1033,25 @@ function fitShell(): void {
   positionUpdateMenu()
 }
 
+let shellListening = false
+
 function mountShell(): void {
+  if (!shellListening) {
+    shellListening = true
+    // The search box is in the list on every page. Using it opens the settings.
+    app.addEventListener('focusin', event => {
+      if ((event.target as Element).id !== 'setting-search' || state.tab === 'Settings') return
+      selectTab('Settings')
+      el('setting-search')?.focus()
+    })
+  }
   state.tab = normalizeTab(state.tab)
   listenForClose()
   window.addEventListener('resize', fitShell)
   void document.fonts.ready.then(fitShell)
-  const brandMark = `<svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="30 48 204 166" width="36" height="29" aria-hidden="true" data-tauri-drag-region><path class="pv-v" fill="var(--fg, #f4f4f5)" d="M38 56H92L127 156L110 206H99Z"/><path class="pv-r" fill="var(--accent, #e42539)" d="M117 206L169 56H226L213 82H181L174 101H204L191 127H165L158 146H182L152 206Z"/></svg>`
   app.innerHTML = `
     <div class="app-frame" id="app-frame">
+      <div class="scene" id="scene" aria-hidden="true">${sunset()}<div class="scene-photo" id="scene-photo"></div></div>
       <div class="titlebar" data-tauri-drag-region>
         <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
           <button type="button" class="win-btn" data-action="win-min" title="${tx('Minimize')}" aria-label="${tx('Minimize window')}">${icons.winMin}</button>
@@ -1011,17 +1061,16 @@ function mountShell(): void {
       </div>
 
       <header class="top" data-tauri-drag-region>
-        <div class="brand" data-tauri-drag-region title="ProjectVice">${brandMark}<b data-tauri-drag-region>ProjectVice</b></div>
+        ${playerChip()}
         <nav class="nav" role="tablist" aria-label="${tx('Primary views')}">
           <span class="slab"></span>
-          ${primary.map(id => `<button class="nv" id="tab-${id}" role="tab" data-tab="${id}" aria-controls="pane"
-            aria-selected="${id === primaryTab()}" title="${tx(id)}">${pages[id].icon}<span class="nv-label">${tx(id)}</span>
-            ${id === 'System' ? '<span class="badge" id="nav-badge-system" aria-hidden="true" hidden></span>' : ''}
+          ${primary.map((id, i) => `${i === 2 ? `<span class="nav-logo" data-tauri-drag-region>${smallLogo}</span>` : ''}<button class="nv" id="tab-${id}" role="tab" data-tab="${id}" aria-controls="pane"
+            aria-selected="${id === primaryTab()}" title="${tx(id)}"><span class="nv-label">${tx(id)}</span>
+            ${id === 'Settings' ? '<span class="badge" id="nav-badge-system" aria-hidden="true" hidden></span>' : ''}
           </button>`).join('')}
         </nav>
-        <div class="grow" data-tauri-drag-region></div>
-        <div class="pv-by" data-tauri-drag-region><strong data-tauri-drag-region>by zariusz</strong></div>
       </header>
+      <aside class="side-list" id="side" hidden></aside>
       <div id="section-tabs" class="tabs" hidden></div>
       <main class="canvas" id="canvas">
         <div class="canvas-inner">

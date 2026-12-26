@@ -56,7 +56,25 @@ pub const USER_NOT_FOUND: HRESULT = 0x8924_5104_u32 as i32;
 
 pub const XUID: u64 = 0x0009_0000_0000_0001;
 pub const LOCAL_ID: u64 = 1;
-const GAMERTAG: &str = "Player";
+
+/// The player's name (`LARP_PLAYER_NAME`, from the launcher).
+fn gamertag() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| name(std::env::var("LARP_PLAYER_NAME").ok().as_deref()))
+}
+
+/// What fits every component: the classic one holds 15 bytes and their NUL.
+fn name(asked: Option<&str>) -> String {
+    let mut name = String::new();
+    for c in asked.unwrap_or_default().trim().chars().filter(|c| !c.is_control()) {
+        if name.len() + c.len_utf8() > 15 {
+            break;
+        }
+        name.push(c);
+    }
+    let name = name.trim_end();
+    if name.is_empty() { "Player".into() } else { name.into() }
+}
 
 /// The only user; a handle is its address, duplicating and closing are free.
 pub struct User;
@@ -168,7 +186,7 @@ extern "system" fn get_gamertag(
     const MODERN_SUFFIX: u32 = 2;
     let text = match component {
         MODERN_SUFFIX => "",
-        _ => GAMERTAG,
+        _ => gamertag(),
     };
     put_string(text, size, buffer, used)
 }
@@ -223,14 +241,16 @@ extern "system" fn token_async(
     url: *const c_char,
     _header_count: usize,
     _headers: *const c_void,
-    _body_size: usize,
-    _body: *const c_void,
+    body_size: usize,
+    body: *const c_void,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        url = text(url).unwrap_or_default(),
-        "token and signature: offline"
-    );
+    let url = text(url).unwrap_or_default();
+    tracing::debug!(url, "token and signature: offline");
+    if !body.is_null() && body_size <= 64 * 1024 {
+        // SAFETY: the title passes the request's body, that many bytes long.
+        crate::achievements::request(&url, unsafe { std::slice::from_raw_parts(body.cast(), body_size) });
+    }
     xasync::finished(block, (&raw const TOKEN).cast(), FAILED_TO_GET_TOKEN)
 }
 extern "system" fn token_size(_: This, block: *mut AsyncBlock, out: *mut usize) -> HRESULT {
@@ -322,3 +342,13 @@ static DEVICE_VTABLE: Methods<6> = Methods([
     register as *const (),        // 0x20 device association changed
     unregister as *const (),      // 0x28
 ]);
+
+#[test]
+fn the_players_name_fits_every_component() {
+    assert_eq!(name(None), "Player");
+    assert_eq!(name(Some("  ")), "Player");
+    assert_eq!(name(Some(" Zariusz ")), "Zariusz");
+    assert_eq!(name(Some("abcdefghijklmnopq")), "abcdefghijklmno");
+    let polish = name(Some("ąęąęąęąęąę"));
+    assert_eq!(polish, "ąęąęąęą");
+}

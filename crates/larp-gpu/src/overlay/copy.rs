@@ -319,7 +319,7 @@ fn choose(host: &Host, width: u32, height: u32) -> Vec<Chosen> {
         match place {
             Place::Corner => room.reserve(output.position, fit, w, h),
             Place::Top => room.top_bottom = fit.y + h,
-            Place::Middle | Place::Alert => {}
+            Place::Middle | Place::Alert | Place::Award => {}
         }
         chosen.push(Chosen { place, panel, job });
     }
@@ -547,7 +547,7 @@ mod tests {
         let snapshot = || PLACES.map(|p| Output::new(p, (1920, 1080)));
         let initial = snapshot();
         assert_eq!(initial[0].position, PanelPosition::TopLeft);
-        assert_eq!(initial[3].percent, 100);
+        assert_eq!(initial[4].percent, 100);
         assert_eq!(initial[0].opacity, 80);
         ask_panel_scale(500);
         assert_eq!(snapshot()[0].percent, 200);
@@ -559,8 +559,8 @@ mod tests {
         ask_panel_position(PanelPosition::TopLeft);
         for percent in [0, 75, 115, 500, 100] {
             ask_menu_scale(percent);
-            assert_eq!(snapshot()[3].percent, percent.clamp(75, 115));
-            assert_eq!(&snapshot()[..3], &initial[..3]);
+            assert_eq!(snapshot()[4].percent, percent.clamp(75, 115));
+            assert_eq!(&snapshot()[..4], &initial[..4]);
         }
         for percent in [0, 40, 100, 500, 80] {
             ask_overlay_opacity(percent);

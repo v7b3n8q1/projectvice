@@ -27,7 +27,7 @@ test('launcher modules have no import cycles and pages never import the shell', 
   for (const name of graph.keys()) visit(name, [])
 })
 
-const names = ['getTopbarSubtitle', 'primaryTab', 'sectionTabs', 'selectSub', 'selectTab', 'normalizeTab', 'runAction', 'renderPane', 'applySetupFix', 'selectSettingsSection', 'resetActiveSettingsTab', 'updateSystemBadge']
+const names = ['getTopbarSubtitle', 'primaryTab', 'tabButton', 'drawSide', 'parkLaunch', 'sectionTabs', 'selectSub', 'selectTab', 'normalizeTab', 'runAction', 'renderPane', 'applySetupFix', 'selectSettingsSection', 'resetActiveSettingsTab', 'updateSystemBadge']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name.text))
 assert.equal(handlers.length, names.length)
 const registry = statements.find(node => ts.isVariableStatement(node) &&
@@ -44,13 +44,15 @@ function fixture() {
   const state = {
     esc: String, tx: String, document: { querySelector: () => ({ focus: () => calls.push('focus row') }) },
     tab: 'Play', icons: {}, canvas, pane, calls,
-    playPage: page('play'), settingsPage: page('settings'), savesPage: page('saves'),
+    sidePages: ['Players', 'Saves', 'System', 'Logs'], sideMenu: () => '', replaceContent() {},
+    playPage: page('play'), homePage: page('home'), playersPage: page('players'), achievementsPage: page('achievements'), settingsPage: page('settings'), savesPage: page('saves'),
     modsPage: page('mods'), systemPage: page('system'), logsPage: page('logs'),
     pathStates: { dataDir: { state: 'ok' } },
     el(id) {
       if (id === 'canvas') return canvas
       if (id === 'pane') return pane
-      return { dataset: {}, querySelector() {}, scrollTo() {}, focus: () => calls.push('focus ' + id), scrollIntoView: () => calls.push('scroll ' + id) }
+      if (id === 'home-play' || id === 'launch-place') return null
+      return { dataset: {}, setAttribute() {}, replaceChildren() {}, querySelector() {}, scrollTo() {}, focus: () => calls.push('focus ' + id), scrollIntoView: () => calls.push('scroll ' + id) }
     },
     updateChrome() {},
     renderProfileControls: () => 'PROFILE BAR',
@@ -63,9 +65,9 @@ function fixture() {
   const ids = runInNewContext(script, state)
   const original = state.el
   state.badge = {}
-  state.tabSystem = { ...original('tab-System'), setAttribute(k, v) { this[k] = v }, removeAttribute(k) { delete this[k] } }
-  state.el = id => id === 'nav-badge-system' ? state.badge : id === 'tab-System' ? state.tabSystem : original(id)
-  assert.deepEqual([...ids], ['Play', 'Settings', 'Saves', 'Mods', 'System', 'Logs'])
+  state.tabSystem = { ...original('tab-Settings'), setAttribute(k, v) { this[k] = v }, removeAttribute(k) { delete this[k] } }
+  state.el = id => id === 'nav-badge-system' ? state.badge : id === 'tab-Settings' ? state.tabSystem : original(id)
+  assert.deepEqual([...ids], ['Play', 'Home', 'Players', 'Achievements', 'Settings', 'Saves', 'Mods', 'System', 'Logs'])
   for (const id of ids) assert.equal(state.normalizeTab(id), id)
   return state
 }
@@ -74,17 +76,17 @@ test('legacy links focus the new tab and reveal the right System section', () =>
   const s = fixture()
   s.selectTab('Runtimes', true)
   assert.equal(s.pane.innerHTML, 'system')
-  assert.equal(s.pane['aria-labelledby'], 'tab-System')
-  assert.deepEqual(s.calls.splice(0), ['checks', 'runtimes', 'focus tab-System', 'scroll runtime-section'])
+  assert.equal(s.pane['aria-labelledby'], 'side-System')
+  assert.deepEqual(s.calls.splice(0), ['checks', 'runtimes', 'focus side-System', 'scroll runtime-section'])
   s.canvas.scrollTop = 600
   s.selectTab('Setup', true)
   assert.equal(s.canvas.scrollTop, 0)
   assert.equal(s.canvas.dataset.sub, 'Health')
-  assert.deepEqual(s.calls.splice(0), ['checks', 'runtimes', 'focus tab-System'])
+  assert.deepEqual(s.calls.splice(0), ['checks', 'runtimes', 'focus side-System'])
   s.selectTab('Console', true)
   assert.equal(s.pane.innerHTML, 'logs')
   assert.equal(s.canvas.logs, true)
-  assert.deepEqual(s.calls, ['focus tab-System'])
+  assert.deepEqual(s.calls, ['focus side-System'])
 })
 
 test('same-page and cross-page section selection show the panel named by Reset', async () => {

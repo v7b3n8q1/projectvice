@@ -116,10 +116,28 @@ fn breaks_before(c: char) -> bool {
         | '》' | '〕' | '・' | 'ー' | '％')
 }
 
+/// Where a character the face lacks comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Extra {
+    /// Archivo itself, with every Latin letter (the faces keep to Latin-1).
+    Latin,
+    /// The [`fallback`] font.
+    System,
+}
+
+/// The whole Archivo nearest in weight to `face`.
+fn latin(face: Face) -> &'static FontRef<'static> {
+    static FONTS: LazyLock<[FontRef<'static>; 2]> = LazyLock::new(|| {
+        let files: [&[u8]; 2] = [include_bytes!("../assets/LatinMedium.ttf"), include_bytes!("../assets/LatinExtraBold.ttf")];
+        files.map(|bytes| FontRef::try_from_slice(bytes).expect("embedded overlay font"))
+    });
+    &FONTS[usize::from(!matches!(face, Face::Regular | Face::SemiBold))]
+}
+
 enum Mark {
     Glyph(GlyphId),
-    /// A glyph of the [`fallback`] font.
-    Other(GlyphId),
+    /// A glyph of another font.
+    Other(GlyphId, Extra),
     Arrow { left: bool },
 }
 
@@ -127,6 +145,7 @@ enum Mark {
 // at paint time, so changing the output scale cannot change a line break.
 #[derive(Clone, Copy)]
 struct Pen {
+    face: Face,
     font: &'static FontRef<'static>,
     unit: f32,
     tracking: f32,
@@ -137,6 +156,7 @@ struct Pen {
 impl Pen {
     fn new(style: TextStyle) -> Self {
         Self {
+            face: style.face,
             font: style.face.font(),
             unit: style.size.max(0.0) / EM,
             tracking: if style.face == Face::ItalicBlack { -0.01 * EM } else { 0.0 },
@@ -157,6 +177,16 @@ impl Pen {
             return (Mark::Arrow { left: c == '←' }, x);
         }
         let mut id = self.font.glyph_id(c);
+        if id.0 == 0 && matches!(c, '\u{100}'..='\u{24f}') {
+            let whole = latin(self.face);
+            let glyph = whole.glyph_id(c);
+            if glyph.0 != 0 {
+                let x = self.width();
+                self.previous = None;
+                self.advance += whole.h_advance_unscaled(glyph) * EM / whole.units_per_em().unwrap_or(EM);
+                return (Mark::Other(glyph, Extra::Latin), x);
+            }
+        }
         if id.0 == 0 && !c.is_control() && let Some(other) = fallback() {
             let glyph = other.glyph_id(c);
             if glyph.0 != 0 {
@@ -164,7 +194,7 @@ impl Pen {
                 self.previous = None;
                 let em = other.units_per_em().unwrap_or(EM);
                 self.advance += other.h_advance_unscaled(glyph) * EM / em * FALLBACK_EM;
-                return (Mark::Other(glyph), x);
+                return (Mark::Other(glyph, Extra::System), x);
             }
         }
         if id.0 == 0 {
@@ -259,8 +289,8 @@ struct Key {
     size_bits: u32,
     glyph: GlyphId,
     quarter: u8,
-    /// Of the [`fallback`] font.
-    other: bool,
+    /// Of another font than the face's.
+    other: Option<Extra>,
 }
 
 #[derive(Default)]
@@ -274,7 +304,11 @@ struct Mask {
 impl Mask {
     fn rasterize(key: Key) -> Self {
         let size = f32::from_bits(key.size_bits);
-        match fallback().filter(|_| key.other) {
+        if key.other == Some(Extra::Latin) {
+            let whole = latin(key.face);
+            return Self::outline(whole, key, size * whole.height_unscaled() / whole.units_per_em().unwrap_or(EM));
+        }
+        match fallback().filter(|_| key.other.is_some()) {
             Some(other) => {
                 let em = other.units_per_em().unwrap_or(EM);
                 Self::outline(other, key, size * FALLBACK_EM * other.height_unscaled() / em)
@@ -380,14 +414,14 @@ pub(crate) fn draw(canvas: &mut Canvas, at: Point, text: &str, style: TextStyle,
             let (mark, offset) = pen.push(c);
             let x = at.x + offset;
             match mark {
-                Mark::Glyph(glyph) | Mark::Other(glyph) => {
+                Mark::Glyph(glyph) | Mark::Other(glyph, _) => {
                     let quarters = (x * scale * 4.0).round() as i32;
                     let key = Key {
                         face: style.face,
                         size_bits: pixels.to_bits(),
                         glyph,
                         quarter: quarters.rem_euclid(4) as u8,
-                        other: matches!(mark, Mark::Other(_)),
+                        other: if let Mark::Other(_, extra) = mark { Some(extra) } else { None },
                     };
                     cache.paint(key, canvas, quarters.div_euclid(4), y, colour);
                 }

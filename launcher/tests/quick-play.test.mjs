@@ -29,6 +29,7 @@ async function open(startupStatus, duringLoad = []) {
     refreshReady() {}, refreshSettings() {}, refreshBindings() {}, refreshSetup() {},
     async detectHardware() {}, resetLiveMetrics() {},
     setNotice(text, error, actions) { notices.push({ text, error, actions }) },
+    ensurePlayers() {}, watchRecords() {},
     updateChrome() {
       assert.ok(mounted && listeners.has('update-progress'))
       chrome.push(state.process)

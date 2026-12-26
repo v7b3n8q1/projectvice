@@ -53,6 +53,29 @@ pub(super) fn apply_truekeys_compat(
     true
 }
 
+/// A launcher color turns every tone of the launcher to it (`themeFromColor` in palette.ts). Over the
+/// game the panels stay black and take only the accent. Tones set one by one are all kept.
+fn overlay_theme(theme: &config::Theme) -> config::Theme {
+    const TONES: [&str; 9] = [
+        "bg", "bg-elevated", "surface", "surface-hover", "border", "border-strong", "fg", "fg-muted", "fg-subtle",
+    ];
+    let mut theme = theme.clone();
+    if theme.preset == "ember" && TONES.iter().all(|tone| theme.colors.contains_key(*tone)) {
+        theme.colors.retain(|key, _| !TONES.contains(&key.as_str()));
+    }
+    theme
+}
+
+#[test]
+fn a_launcher_color_gives_the_overlays_only_its_accent() {
+    let tones = "bg bg-elevated surface surface-hover border border-strong fg fg-muted fg-subtle accent accent-fg";
+    let mut theme = config::Theme::default();
+    theme.colors = tones.split(' ').map(|key| (key.to_owned(), "#3f8cff".to_owned())).collect();
+    assert_eq!(overlay_theme_env(&overlay_theme(&theme)), "ember;accent=#3f8cff;accent-fg=#3f8cff");
+    theme.colors.remove("bg");
+    assert_eq!(overlay_theme(&theme), theme, "tones set one by one stay");
+}
+
 pub(super) fn overlay_theme_env(theme: &config::Theme) -> String {
     let mut parts = Vec::with_capacity(1 + theme.colors.len());
     parts.push(theme.preset.clone());
@@ -78,6 +101,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_STREAMLINE_DIR",
     "LARP_MNK_BINDINGS",
     "LARP_OVERLAY_THEME",
+    "LARP_PLAYER_NAME",
     "LARP_XESS_FG",
     "LARP_MFG_UNLOCKER",
     "LARP_DLSS_PRESET",
@@ -360,7 +384,16 @@ fn build_for_adapter(
         if let Some(bindings) = bindings_file {
             child.env("LARP_MNK_BINDINGS", bindings);
         }
-        child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
+        let player = crate::players::active(config);
+        let mut theme = overlay_theme(&config.theme);
+        if let Some(player) = player {
+            child.env("LARP_PLAYER_NAME", player.name.trim());
+            if !player.overlay_color.is_empty() {
+                theme.colors.insert("accent".into(), player.overlay_color.clone());
+                theme.colors.remove("accent-fg");
+            }
+        }
+        child.env("LARP_OVERLAY_THEME", overlay_theme_env(&theme));
         // The F9/F10 language: chosen, else the launcher's when it is Chinese.
         let overlay = &config.launch.overlay_language;
         if !overlay.is_empty() && overlay != "auto" {

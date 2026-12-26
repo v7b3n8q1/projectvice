@@ -12,6 +12,7 @@ mod mods;
 mod nr;
 mod pcsetup;
 mod platform;
+mod players;
 mod presets;
 mod process;
 mod profiles;
@@ -1273,6 +1274,10 @@ fn main() {
             shortcut::remove_desktop_shortcut,
             edit_profile,
             export_profile,
+            players::switch_player,
+            players::save_player_picture,
+            players::player_picture,
+            players::player_records,
             load_settings,
             load_vram_observed,
             save_settings,

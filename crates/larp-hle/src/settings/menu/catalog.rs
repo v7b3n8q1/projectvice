@@ -86,7 +86,8 @@ const DISPLAY: &[Keys] = &[
         "gamma", "hdr", "hdr_peak_brightness", "hdr_brightness", "hdr_black_level", "hdr_paper_white",
     ]),
     keys("Camera", &["first_person", "first_person_fov"]),
-    keys("Overlays", &["panel_scale", "panel_position", "menu_scale", "overlay_opacity", "perf_alerts"]),
+    keys("Overlays", &["panel_style", "panel_scale", "panel_position", "panel_x", "panel_y", "menu_scale", "overlay_opacity", "perf_alerts"]),
+    keys("Achievements", &["achievement_sound", "achievement_volume"]),
 ];
 
 const CONTROLLER: Keys = keys("Controller", &[
@@ -251,10 +252,15 @@ fn plain(key: &str) -> Option<(&'static str, &'static str)> {
             "A steady lower limit can feel smoother than a higher frame rate that jumps around."),
         "gamma" => ("Gamma", "Higher values look darker."),
         "panel_scale" => ("Performance overlay size", "Size of the F9 overlay. Large sizes shrink to fit your screen."),
-        "panel_position" => ("Performance overlay position", "Choose which corner of the screen shows F9."),
+        "panel_position" => ("Performance overlay position", "Choose where on the screen F9 stands. The launcher has a preview to drag it on."),
+        "panel_style" => ("Performance overlay style", "New shows three even figures and the frame times. Classic is the overlay of 0.1.0."),
+        "panel_x" => ("Overlay, left to right", "Where F9 stands when its position is Custom."),
+        "panel_y" => ("Overlay, top to bottom", "Where F9 stands when its position is Custom."),
         "menu_scale" => ("Settings menu size", "Resize the F10 menu and its text. The menu stays centered."),
         "overlay_opacity" => ("Overlay opacity",
             "Lower values show more of the game behind F9, F10 and notices. Text stays solid."),
+        "achievement_sound" => ("Achievement sound", "What plays when you unlock an achievement."),
+        "achievement_volume" => ("Achievement volume", "How loud that sound is."),
         "perf_alerts" => ("Performance alerts",
             "Auto warns you when VRAM, memory or shader compilation lowers your FPS. Always shows what is holding \
              your FPS back at the top of the screen. F11 dismisses them."),
@@ -398,6 +404,12 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
             ("panel_position", "top-right") => "右上".into(),
             ("panel_position", "bottom-left") => "左下".into(),
             ("panel_position", "bottom-right") => "右下".into(),
+            ("panel_position", "custom") => "自定义".into(),
+            ("panel_style", "new") => "新版".into(),
+            ("panel_style", "classic") => "经典".into(),
+            ("achievement_sound", "1") => "方案 1".into(),
+            ("achievement_sound", "2") => "方案 2".into(),
+            ("achievement_sound", "3") => "方案 3".into(),
             ("upscaler", "off") => "关 (游戏自带 TAAU)".into(),
             ("texture_detail", "1 level down") => "一半".into(),
             ("texture_detail", "2 levels down") => "四分之一".into(),
@@ -415,6 +427,12 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("panel_position", "top-right") => "Top right",
         ("panel_position", "bottom-left") => "Bottom left",
         ("panel_position", "bottom-right") => "Bottom right",
+        ("panel_position", "custom") => "Custom",
+        ("panel_style", "new") => "New",
+        ("panel_style", "classic") => "Classic",
+        ("achievement_sound", "1") => "Variant 1",
+        ("achievement_sound", "2") => "Variant 2",
+        ("achievement_sound", "3") => "Variant 3",
         ("upscaler", "off") => "TAAU",
         ("upscaler_sharpening", "1") => "1.0",
         ("texture_detail", "1 level down") => "Half",
@@ -468,7 +486,7 @@ pub(super) enum Kind { Stepper, Switch, Slider, Fixed }
 /// Settings with many evenly spaced steps are sliders.
 const SLIDERS: &[&str] = &[
     "upscaler_sharpening", "neural_rendering_scale", "draw_scale", "crowd_density", "traffic_density", "gamma",
-    "panel_scale", "menu_scale", "overlay_opacity", "scaling_mode", "grass_lod", "lod_scale", "tex_lod_scale_global",
+    "panel_scale", "panel_x", "panel_y", "menu_scale", "overlay_opacity", "achievement_volume", "scaling_mode", "grass_lod", "lod_scale", "tex_lod_scale_global",
     "tex_lod_scale_mat_high", "tex_lod_scale_mat_med", "tex_lod_scale_mat_low", "tex_lod_scale_buildings",
     "tex_lod_scale_objects", "tex_lod_scale_hd", "tex_lod_scale_orphan_hd", "tex_lod_scale_lod",
     "tex_lod_scale_slod1", "tex_lod_scale_slod2", "tex_lod_scale_slod3", "tex_lod_scale_slod4",
@@ -592,7 +610,7 @@ mod tests {
         };
         assert_eq!(steps("perf_alerts"), ["Off", "Auto", "Always"]);
         assert_eq!(steps("display_mode"), ["Windowed", "Borderless"]);
-        assert_eq!(steps("panel_position"), ["Top left", "Top right", "Bottom left", "Bottom right"]);
+        assert_eq!(steps("panel_position"), ["Top left", "Top right", "Bottom left", "Bottom right", "Custom"]);
         let scales = steps("scaling_mode");
         assert_eq!(scales[0], "1/2");
         assert_eq!(scales.last().unwrap(), "1/1");

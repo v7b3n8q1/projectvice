@@ -419,6 +419,11 @@ pub struct Config {
     pub language: String,
     #[serde(rename = "rememberWindowState")]
     pub remember_window_state: bool,
+    /// Who plays here; the active one's data folder, look and language are the fields above.
+    #[serde(default)]
+    pub players: Vec<crate::players::Player>,
+    #[serde(default, rename = "activePlayer")]
+    pub active_player: String,
 }
 
 impl Default for Config {
@@ -434,6 +439,8 @@ impl Default for Config {
             mods: ModsConfig::default(),
             language: default_language(),
             remember_window_state: true,
+            players: Vec::new(),
+            active_player: String::new(),
         }
     }
 }
@@ -557,6 +564,7 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         #[cfg(target_os = "linux")]
         self.linux.overrides()?;
+        crate::players::validate(self)?;
         let options = &self.launch;
         ensure!(
             CONSOLES.contains(&options.console.as_str()),

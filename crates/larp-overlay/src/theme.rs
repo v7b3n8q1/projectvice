@@ -384,7 +384,15 @@ mod tests {
                     spec.push_str(&format!(";{key}={value}"));
                 }
             }
-            assert_eq!(Theme::parse(name), Theme::parse(&spec), "{name}");
+            let (own, launcher) = (Theme::parse(name), Theme::parse(&spec));
+            if name == "ember" {
+                // The launcher's default is dark red all over. Over the game the panels stay black,
+                // and share only what has a meaning.
+                let told = |t: Theme| [t.accent, t.ok, t.warn, t.danger];
+                assert_eq!(told(own), told(launcher), "{name}");
+                continue;
+            }
+            assert_eq!(own, launcher, "{name}");
         }
         assert!(checked >= 6, "the launcher's own presets");
     }

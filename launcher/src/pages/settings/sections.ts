@@ -21,7 +21,10 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
   display: [
     ['Screen', ['display_mode', 'resolution', 'stretch', 'ultrawide', 'vsync', 'frame_rate']],
     ['Brightness and HDR', ['gamma', 'hdr', 'hdr_peak_brightness', 'hdr_paper_white', 'hdr_black_level', 'hdr_brightness']],
-    ['Overlays', ['perfOverlay', 'panel_scale', 'perf_alerts', 'panel_position', 'menu_scale', 'overlay_opacity', 'hidePipelineBanner', 'overlayLanguage']],
+  ],
+  overlay: [
+    ['Overlays', ['perfOverlay', 'panel_style', 'panel_scale', 'panel_position', 'panel_x', 'panel_y', 'perf_alerts', 'menu_scale', 'overlay_opacity', 'hidePipelineBanner', 'overlayLanguage']],
+    ['Achievements', ['achievement_sound', 'achievement_volume', 'achievementSample']],
   ],
   controls: [
     ['Mouse', ['nativeAim', 'aimSensitivity', 'sensitivity', 'invertY', 'menuMouse', 'wheelWeaponSwitch']],

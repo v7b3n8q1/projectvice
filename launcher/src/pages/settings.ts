@@ -1,4 +1,5 @@
 import { prepareRow, rowShortcut, showRow, syncPicker } from './settings/selector'
+import { sideMenu } from '../side'
 import { parents, settingsSections } from './settings/sections'
 import { profileLabel, renderProfileControls } from '../profiles'
 import { settingCopy } from './settings/copy'
@@ -134,20 +135,8 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
 
 function renderSettings(): string {
   return `<div class="settings-shell">
-    <div class="tabs">
-      <div class="tab-track" role="tablist" aria-label="${tx('Settings categories')}">
-        <span class="ul"></span>
-        ${settingsTabs.map(({ id, label }) => `<button type="button" role="tab" class="tab" id="category-${id}"
-          aria-controls="settings-content" data-settings-tab="${id}">${tx(label)}</button>`).join('')}
-      </div>
-      <div class="grow"></div>
-      <div class="search-wrap">
-        <span class="search-icon">${icons.search}</span>
-        <input type="text" class="input" id="setting-search" value="${esc(state.search)}"
-          placeholder="${tx('Find a setting')}" autocomplete="off" spellcheck="false"
-          aria-label="${tx('Search settings')}" aria-keyshortcuts="/ Control+k Control+f">
-        <button type="button" class="search-clear" id="search-clear" data-action="clear-search" aria-label="${tx('Clear search')}">${icons.close}</button>
-      </div>
+    <div class="side-list">
+      ${sideMenu()}
       <button class="pf" popovertarget="settings-profile-bar" aria-label="${tx('Manage profiles')}" title="${tx('Settings profile')}">
         <bdi id="profile-caption">${esc(profileLabel(state.config.activeProfile))}</bdi>${icons.chevron}
       </button>
@@ -155,6 +144,7 @@ function renderSettings(): string {
     </div>
     <div class="settings-scroll" id="settings-scroll">
     <div id="breadcrumb"></div>
+    <h1 class="section-name" id="section-name"></h1>
     <div id="topbar-meta" class="settings-note"></div>
     <div id="graphics-top" hidden></div>
     <div class="settings-layout">
@@ -190,6 +180,13 @@ export function syncSettingsCounts(): void {
   const reset = el<HTMLButtonElement>('reset-tab-btn')!
   reset.hidden = filtering
   const parent = parents[state.settingsTab]
+  const heading = el('section-name')
+  if (heading) {
+    // Graphics opens with what the preset means for this card instead.
+    heading.hidden = !filtering && (!!parent || state.settingsTab === 'graphics')
+    const tab = settingsTabs.find(item => item.id === state.settingsTab)
+    heading.textContent = filtering ? t(state.changedOnly && !state.search.trim() ? 'Show changed' : 'Search settings') : tab ? t(tab.label) : ''
+  }
   for (const { id, keys } of sections) {
     const count = keys.filter(key => changed.has(key)).length
     const btn = el('category-' + id)
@@ -254,7 +251,7 @@ export function revealSetting(key: string): void {
 function decorateRow(row: HTMLElement, key: string): void {
   const label = row.querySelector<HTMLElement>('.setting-label')!
   const cell = row.querySelector<HTMLElement>('.setting-control-cell')
-  if (!cell || ['palette', 'version', 'desktopShortcut', 'keybinds', 'experimental', 'driverProfile', 'preset'].includes(key)) return
+  if (!cell || ['palette', 'version', 'desktopShortcut', 'achievementSample', 'keybinds', 'experimental', 'driverProfile', 'preset'].includes(key)) return
   const existing = cell.querySelector<HTMLButtonElement>('.revert-btn')
   if (existing) {
     // A disabled dependency can still have an explicit preference to clear.

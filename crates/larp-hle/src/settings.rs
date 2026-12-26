@@ -60,7 +60,11 @@ fn definitions() -> impl Iterator<Item = &'static Setting> {
 fn layer_default(def: &Setting) -> Option<&'static str> {
     match def.key {
         "panel_position" => Some("top-left"),
+        "panel_style" => Some("new"),
+        "panel_x" | "panel_y" => Some("0%"),
         "overlay_opacity" => Some("80%"),
+        "achievement_sound" => Some("1"),
+        "achievement_volume" => Some("70%"),
         _ => def.target.layer_default(),
     }
 }
@@ -445,10 +449,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => match s.key {
-            "panel_position" => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+            "panel_position" | "panel_style" | "achievement_sound" => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+            "panel_x" | "panel_y" | "achievement_volume" => panels::parse_percent_env(&text, 0, 100),
             "menu_scale" => panels::parse_percent_env(&text, 75, 115),
             "overlay_opacity" => panels::parse_percent_env(&text, 40, 100),
-            _ => panels::parse_percent_env(&text, 75, 200),
+            _ => panels::parse_percent_env(&text, 70, 200),
         },
         Target::PerfAlerts => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
     };
@@ -667,6 +672,7 @@ fn read_options(
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
 pub fn load(path: PathBuf) {
+    crate::achievements::open(path.with_file_name("achievements.json"));
     // F9, the notices and F10 speak the same language ([`zh::enabled`]).
     larp_overlay::lang::set_chinese(zh::enabled());
     let mut writable = true;

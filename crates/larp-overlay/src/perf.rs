@@ -29,6 +29,8 @@ pub struct PerfView {
     pub limiter: Option<Limiter>,
     /// Everything else; `None` draws the compact panel.
     pub full: Option<Box<Full>>,
+    /// The new look (`panel_style`): one panel, the rates as three figures of one size.
+    pub plain: bool,
 }
 
 /// The last minute's slowest frames, as frame times.
@@ -256,7 +258,39 @@ mod tests {
                 pipelines: Pipelines { ready: u64::MAX, making: u64::MAX, queued: u64::MAX },
                 ..Full::default()
             })),
+            plain: false,
         };
         check_size(&v, 1.0);
+        check_size(&PerfView { plain: true, ..v.clone() }, 1.0);
+        check_size(&PerfView { plain: true, full: None, ..v.clone() }, 1.0);
+    }
+
+    #[test]
+    fn the_new_look_has_three_even_figures_and_stays_whole() {
+        let mut v = PerfView {
+            plain: true, fps: Some(29.0), frame_ms: Some(34.1), frames_ms: vec![34.0; 120],
+            render: Some(([1440, 1080], [1920, 1080])),
+            lows: Some(Lows { one_percent_ms: 38.0, tenth_percent_ms: 41.0, longest_ms: 41.7 }),
+            frame_generation: Some(FrameGeneration { backend: "XeSS".into(), ratio: 2.0, fps: 57.0 }),
+            ..Default::default()
+        };
+        let shown = |v: &PerfView| Layout::new(v).blocks.iter().find_map(|(_, b)| match b {
+            Block::Figures(cells) => Some(cells.iter().map(|c| c.value.clone()).collect::<Vec<_>>()),
+            _ => None,
+        });
+        assert_eq!(shown(&v).unwrap(), ["57", "29", "34"]);
+        assert_eq!(v.size(), Size::new(290.0, 120.0));
+        check_size(&v, 1.0);
+        v.fps = Some(9.0);
+        assert_eq!(v.size(), Size::new(290.0, 120.0), "a changing figure moves nothing");
+        v.frame_generation = None;
+        assert_eq!(shown(&v).unwrap(), ["9", "34", "26"]);
+        v.full = Some(Box::default());
+        assert_eq!(v.size().width, 316.0);
+        check_size(&v, 1.3);
+        v.limiter = Some(Limiter { headline: "GPU is the limit".into(), figure: None, tip: None, urgent: false });
+        check_size(&v, 0.8);
+        let empty = PerfView { plain: true, ..Default::default() };
+        check_size(&empty, 1.0);
     }
 }

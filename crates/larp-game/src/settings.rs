@@ -424,7 +424,35 @@ macro_rules! numbers {
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// `panel_scale`: the F9 panel's size.
-const PANEL_SCALES: &[Choice] = &[c("75%", 0.75), c("100%", 1.0), c("125%", 1.25), c("150%", 1.50), c("200%", 2.0)];
+const PANEL_SCALES: &[Choice] = &[
+    c("70%", 0.70),
+    c("75%", 0.75),
+    c("80%", 0.80),
+    c("85%", 0.85),
+    c("90%", 0.90),
+    c("95%", 0.95),
+    c("100%", 1.00),
+    c("105%", 1.05),
+    c("110%", 1.10),
+    c("115%", 1.15),
+    c("120%", 1.20),
+    c("125%", 1.25),
+    c("130%", 1.30),
+    c("135%", 1.35),
+    c("140%", 1.40),
+    c("145%", 1.45),
+    c("150%", 1.50),
+    c("155%", 1.55),
+    c("160%", 1.60),
+    c("165%", 1.65),
+    c("170%", 1.70),
+    c("175%", 1.75),
+    c("180%", 1.80),
+    c("185%", 1.85),
+    c("190%", 1.90),
+    c("195%", 1.95),
+    c("200%", 2.00),
+];
 /// `perf_alerts`, in the order the launcher and F10 offer them.
 const PERF_ALERTS: &[Choice] = &[c("auto", 1.0), c("always", 2.0), c("off", 0.0)];
 /// Neural rendering's look strengths ([`NeuralLook`]): 0 to 2, 1 the network's own.

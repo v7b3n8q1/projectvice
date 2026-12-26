@@ -1,3 +1,7 @@
+import { connectAchievementSound } from './achievement-sound'
+import { connectPlayers } from './pages/players'
+import { ensurePlayers, watchRecords } from './players'
+import { connectPanelPlace } from './pages/settings/panel-place'
 import { editRunner, resolvePendingImport, runRunnerAction } from './runner-actions'
 import type { DiagnosticLogLine, DiagnosticStatus } from './api/diagnostics'
 import { listenForProcessStatus } from './api/launcherShell'
@@ -112,6 +116,7 @@ import './shell.css'
 import './redesign.css'
 import './brand-dawn.css'
 import './projectvice.css'
+import './launcher.css'
 import './rdna.css'
 import { showRow, stepRow } from './pages/settings/selector'
 
@@ -574,6 +579,7 @@ async function main(): Promise<void> {
   state.boot = await invoke<Bootstrap>('bootstrap')
   state.config = state.boot.config.linux ? structuredClone(state.boot.config) : state.boot.config
   state.config.rememberWindowState ??= true
+  ensurePlayers()
   state.firstRunPending = state.boot.firstRun
   if (state.firstRunPending) state.tab = 'Play'
   await setLanguage(state.config.language, state.boot.systemLanguage).catch(() => setLanguage('en', null))
@@ -622,6 +628,7 @@ async function main(): Promise<void> {
   deliverStartupStatus(state.boot.startupStatus)
 
   void refreshReady()
+  watchRecords(updateChrome)
   const settings = refreshSettings()
   void refreshBindings()
   const runtimes = state.config.paths.larpExe ? refreshRuntimes(false) : undefined
@@ -648,7 +655,7 @@ async function detectHardware(): Promise<void> {
     state.hardwarePending = false
     const driver = el('driver-block')
     if (driver) driver.innerHTML = renderDriverBlockedBanner()
-    if (state.tab === 'Play') {
+    if (state.tab === 'Play' || state.tab === 'Home') {
       updateFactsBar()
       updateQuickGraphics()
     } else if (state.tab === 'Settings') {
@@ -664,6 +671,14 @@ state.runtimeAuto = createRuntimeAuto()
 state.graphicsLock = isLockedGraphicsKey
 state.refreshNr = refreshNrStatus
 state.beforePlay = confirmNeuralRendering
+connectPanelPlace(app)
+connectAchievementSound(app)
+connectPlayers(app, async () => {
+  await changeLanguage(state.config.language)
+  void refreshReady()
+  void refreshBindings()
+  state.runtimeAuto?.changed()
+})
 void main().catch(error => {
   if (el('notice')) setNotice(error, true)
   else {

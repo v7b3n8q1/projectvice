@@ -74,6 +74,8 @@ pub(crate) struct Output {
     pub(super) log: File,
     pub(super) status: Status,
     pub(super) history: Arc<Mutex<crate::diagnostics::History>>,
+    /// Whose time this run counts to.
+    pub(super) player: String,
 }
 
 impl Output {

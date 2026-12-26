@@ -33,6 +33,13 @@ export function prepareRow(row: HTMLElement, key: string): void {
       .querySelector('[role=radiogroup], [role=switch], .slider-input, select')
       ?.setAttribute('aria-label', t(copy.label))
   }
+  // One sentence says what the row does. The selected row shows the rest.
+  if (copy?.description) {
+    const text = t(copy.description)
+    const first = /^.*?[.。！？](?=\s|$|[^\d\s.])/su.exec(text)?.[0] ?? text
+    const rest = text.slice(first.length)
+    row.querySelector('.setting-info')?.insertAdjacentHTML('beforeend', `<p class="row-hint">${esc(first)}${rest ? `<span>${esc(rest)}</span>` : ''}</p>`)
+  }
   row.setAttribute('role', 'group')
   row.setAttribute('aria-label', label.textContent ?? key)
   if (key === 'aimSensitivity' && !state.bindingsState?.nativeAim) {

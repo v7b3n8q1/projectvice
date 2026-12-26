@@ -42,15 +42,15 @@ export const PALETTE_PRESETS: PalettePreset[] = [
     tagline: 'Black & red',
     scheme: 'dark',
     tokens: {
-      bg: '#0a0a0b',
-      'bg-elevated': '#121214',
-      surface: '#1a1a1d',
-      'surface-hover': '#242428',
-      border: '#29292e',
-      'border-strong': '#45454d',
-      fg: '#f4f4f5',
-      'fg-muted': '#a6a6ae',
-      'fg-subtle': '#72727b',
+      bg: '#1d090d',
+      'bg-elevated': '#35131b',
+      surface: '#4b1a24',
+      'surface-hover': '#5c2430',
+      border: '#4a1d27',
+      'border-strong': '#7b3a45',
+      fg: '#f6eef0',
+      'fg-muted': '#cfb0b6',
+      'fg-subtle': '#a98188',
       accent: '#e42539',
       'accent-fg': '#ffffff',
       ok: '#4ade80',
@@ -346,4 +346,39 @@ export function formatCssTokensSnippet(theme: Theme): string {
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
   return `/* ProjectVice Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+}
+
+function toHsl(hex: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map(at => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2
+  if (!d) return [0, 0, l]
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return [h * 60, d / (1 - Math.abs(2 * l - 1)), l]
+}
+
+function fromHsl(h: number, s: number, l: number): string {
+  const part = (n: number) => {
+    const k = (n + h / 30) % 12
+    return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0')
+  }
+  return '#' + part(0) + part(8) + part(4)
+}
+
+/** The colors a player can pick at once. The first is ProjectVice's own. */
+export const LAUNCHER_COLORS = ['#e42539', '#ff7a2f', '#e8488f', '#8f5bff', '#3f8cff', '#1bb8a6', '#d9dbe0']
+
+/** One color for the whole launcher: the default look with every tone turned to it. */
+export function themeFromColor(color: string): Theme {
+  const accent = normalizeHex(color)
+  const base = PALETTE_PRESETS[0].tokens
+  if (accent === base.accent) return { preset: 'ember', colors: {} }
+  const [hue, saturation] = toHsl(accent)
+  const colors: Values = {}
+  for (const key of ['bg', 'bg-elevated', 'surface', 'surface-hover', 'border', 'border-strong', 'fg', 'fg-muted', 'fg-subtle']) {
+    const [, s, l] = toHsl(base[key])
+    colors[key] = fromHsl(hue, s * Math.min(1, saturation / 0.78) * (saturation < 0.15 ? 0.3 : 1), l)
+  }
+  colors.accent = accent
+  colors['accent-fg'] = contrastInkForHex(accent)
+  return { preset: 'ember', colors }
 }

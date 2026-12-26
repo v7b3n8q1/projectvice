@@ -41,7 +41,7 @@ pub(crate) const OVERLAY_SETTINGS: &[title::Setting] = &[
         key: "panel_position",
         page: Page::Picture,
         label: "Performance overlay position",
-        about: "Choose which corner of the screen shows F9.",
+        about: "Choose where on the screen F9 stands.",
         target: title::Target::PanelScale,
         choices: &[
             title::Choice {
@@ -60,9 +60,60 @@ pub(crate) const OVERLAY_SETTINGS: &[title::Setting] = &[
                 text: "bottom-right",
                 value: 3.0,
             },
+            title::Choice {
+                text: "custom",
+                value: 4.0,
+            },
         ],
         when: title::When::Now,
         env: Some("LARP_PANEL_POSITION"),
+    },
+    title::Setting {
+        key: "panel_style",
+        page: Page::Picture,
+        label: "Performance overlay style",
+        about: "New: three even figures and the frame times. Classic: the overlay of ProjectVice 0.1.0.",
+        target: title::Target::PanelScale,
+        choices: &[
+            title::Choice { text: "new", value: 0.0 },
+            title::Choice { text: "classic", value: 1.0 },
+        ],
+        when: title::When::Now,
+        env: Some("LARP_PANEL_STYLE"),
+    },
+    title::Setting {
+        key: "panel_x",
+        page: Page::Picture,
+        label: "Performance overlay, left to right",
+        about: "Where F9 stands when its position is Custom.",
+        target: title::Target::PanelScale,
+        choices: percentages!(
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+            18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+            36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53,
+            54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+            72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100
+        ),
+        when: title::When::Now,
+        env: Some("LARP_PANEL_X"),
+    },
+    title::Setting {
+        key: "panel_y",
+        page: Page::Picture,
+        label: "Performance overlay, top to bottom",
+        about: "Where F9 stands when its position is Custom.",
+        target: title::Target::PanelScale,
+        choices: percentages!(
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+            18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+            36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53,
+            54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+            72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100
+        ),
+        when: title::When::Now,
+        env: Some("LARP_PANEL_Y"),
     },
     title::Setting {
         key: "menu_scale",
@@ -84,6 +135,31 @@ pub(crate) const OVERLAY_SETTINGS: &[title::Setting] = &[
         when: title::When::Now,
         env: Some("LARP_OVERLAY_OPACITY"),
     },
+    title::Setting {
+        key: "achievement_sound",
+        page: Page::Picture,
+        label: "Achievement sound",
+        about: "What plays when you unlock an achievement.",
+        target: title::Target::PanelScale,
+        choices: &[
+            title::Choice { text: "off", value: 0.0 },
+            title::Choice { text: "1", value: 1.0 },
+            title::Choice { text: "2", value: 2.0 },
+            title::Choice { text: "3", value: 3.0 },
+        ],
+        when: title::When::Now,
+        env: Some("LARP_ACHIEVEMENT_SOUND"),
+    },
+    title::Setting {
+        key: "achievement_volume",
+        page: Page::Picture,
+        label: "Achievement volume",
+        about: "How loud that sound is.",
+        target: title::Target::PanelScale,
+        choices: percentages!(10, 20, 30, 40, 50, 60, 70, 80, 90, 100),
+        when: title::When::Now,
+        env: Some("LARP_ACHIEVEMENT_VOLUME"),
+    },
 ];
 
 fn launcher_settings() -> impl Iterator<Item = &'static title::Setting> {
@@ -97,7 +173,11 @@ fn launcher_settings() -> impl Iterator<Item = &'static title::Setting> {
 fn default_detail(def: &title::Setting) -> Option<&'static str> {
     match def.key {
         "panel_position" => Some("top-left"),
+        "panel_style" => Some("new"),
+        "panel_x" | "panel_y" => Some("0%"),
         "overlay_opacity" => Some("80%"),
+        "achievement_sound" => Some("1"),
+        "achievement_volume" => Some("70%"),
         "menu_scale" => Some("100%"),
         _ => def.target.layer_default(),
     }

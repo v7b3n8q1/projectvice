@@ -15,9 +15,9 @@ export type Language =
   | 'tr'
   | 'ja'
   | 'ko'
-export type Tab = 'Play' | 'Settings' | 'Saves' | 'Mods' | 'System' | 'Logs'
+export type Tab = 'Play' | 'Home' | 'Settings' | 'Players' | 'Saves' | 'Mods' | 'Achievements' | 'System' | 'Logs'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
-export type SettingsTab = 'graphics' | 'display' | 'controls' | 'game' | 'launcher' | 'advanced' | 'experimental' | 'keybinds' | 'version'
+export type SettingsTab = 'graphics' | 'display' | 'controls' | 'overlay' | 'game' | 'launcher' | 'advanced' | 'experimental' | 'keybinds' | 'version'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
 export type AutoCenterMode = 'auto' | 'off' | 'on'
@@ -197,6 +197,42 @@ export interface Config {
   theme: Theme
   mods: ModsConfig
   language: Language
+  /** Who plays on this PC. Each has a data folder, so saves and achievements, of their own. */
+  players: Player[]
+  activePlayer: string
+}
+
+export type PlayerBackground = 'sunset' | 'photo' | 'plain'
+
+export interface Player {
+  id: string
+  /** Also the name the game shows. */
+  name: string
+  background: PlayerBackground
+  /** The F9 counter's color. Empty: the launcher's. */
+  overlayColor: string
+  /** Counts the saved pictures, so a new one replaces the cached one. 0: none. */
+  photo: number
+  wallpaper: number
+  language: Language
+  /** What this player had when another one took over. The active player's are the config's own. */
+  theme: Theme
+  dataDir: string
+  profile: string
+  panel: Values
+}
+
+export interface Achievement {
+  id: string
+  /** Seconds since 1970, 0 while in progress. */
+  unlocked: number
+  progress: number
+}
+
+export interface PlayerRecord {
+  stats: { totalSeconds: number; lastPlayed: number; lastSeconds: number; lastFps: number }
+  achievements: Achievement[]
+  saves: number
 }
 
 export interface Definition {

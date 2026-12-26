@@ -44,6 +44,12 @@ pub(super) enum Block<'a> {
     /// The compact strip: rates, times and a small graph side by side.
     Strip(Vec<Cell>, &'a PerfView),
     Rate { displayed: f32, real: Option<f32>, ms: Option<f32> },
+    /// The new look: its name with the size and the generator beside it.
+    Heading(String),
+    /// The new look: figures of one size in columns of one width.
+    Figures(Vec<Cell>),
+    /// The new look: the frame times over the panel's whole width.
+    Spark(&'a PerfView),
     Resolution(Option<([u32; 2], [u32; 2])>, Option<&'a FrameGeneration>),
     Graph(&'a PerfView),
     Lows(Lows),
@@ -61,6 +67,31 @@ pub(super) struct Cell {
     pub label: &'static str,
     pub width: f32,
     pub main: bool,
+}
+
+/// The new look's figures: one size for all, so that they stand on one line.
+pub(super) const FIGURE: TextStyle = TextStyle::new(Face::Heading, 34.0);
+pub(super) const FIGURES: f32 = 50.0;
+
+fn figures(view: &PerfView) -> Vec<Cell> {
+    use crate::lang::tr;
+    let cell = |value: String, label: &'static str, main: bool| Cell { value, label, width: 0.0, main };
+    let whole = |v: f32| format!("{:.0}", v.clamp(0.0, 9999.0));
+    let fg = view.frame_generation.as_ref();
+    let mut all = Vec::with_capacity(4);
+    if let Some(displayed) = fg.map(|f| f.fps).or(view.fps) {
+        all.push(cell(whole(displayed), "FPS", true));
+    }
+    if let Some(real) = fg.and(view.fps) {
+        all.push(cell(whole(real), tr("real FPS"), false));
+    }
+    if let Some(ms) = view.frame_ms.filter(|ms| ms.is_finite()) {
+        all.push(cell(if ms < 9.95 { format!("{:.1}", ms.max(0.0)) } else { whole(ms) }, "ms", false));
+    }
+    if let Some(lows) = view.lows.filter(|_| fg.is_none() && view.full.is_none()) {
+        all.push(cell(super::draw::low(lows.one_percent_ms), tr("1% low ").trim_end(), false));
+    }
+    all
 }
 
 pub(super) const STRIP: f32 = 52.0;
@@ -122,7 +153,49 @@ impl<'a> Layout<'a> {
         self.push(gap, height, Block::Limiter { heading, tip, urgent: limit.urgent });
     }
 
+    /// The new look, short or with everything.
+    fn plain(view: &'a PerfView) -> Self {
+        let full = view.full.as_deref();
+        let width = if full.is_some() { 316.0 } else { 290.0 };
+        let mut layout = Self { size: Size::new(width, 0.0), blocks: Vec::with_capacity(20) };
+        if full.is_some() {
+            let size = view.render.map(|([w, h], _)| format!("{w}×{h}"));
+            let made = view.frame_generation.as_ref().map(super::draw::badge);
+            layout.push(12.0, ROW, Block::Heading([size, made].into_iter().flatten().collect::<Vec<_>>().join(" · ")));
+        }
+        let figures = figures(view);
+        if !figures.is_empty() {
+            layout.push(12.0, FIGURES, Block::Figures(figures));
+        }
+        if !view.frames_ms.is_empty() {
+            layout.push(10.0, if full.is_some() { 60.0 } else { 48.0 }, Block::Spark(view));
+        }
+        if let Some(full) = full {
+            if let Some(lows) = view.lows {
+                layout.push(10.0, ROW * 2.0, Block::Lows(lows));
+            }
+            layout.resources(full);
+            if let Some(warp) = &full.frame_warp {
+                layout.warp(warp);
+            }
+        }
+        if let Some(limit) = &view.limiter {
+            let under_graph = matches!(layout.blocks.last(), Some((_, Block::Spark(_))));
+            layout.limiter(limit, full.is_none(), if under_graph { 0.0 } else { 12.0 });
+        }
+        if let Some(full) = full {
+            layout.pipelines(full.pipelines);
+            layout.size.height += 14.0;
+        } else if !matches!(layout.blocks.last(), Some((_, Block::Spark(_) | Block::Limiter { .. }))) {
+            layout.size.height += 12.0;
+        }
+        layout
+    }
+
     pub fn new(view: &'a PerfView) -> Self {
+        if view.plain {
+            return Self::plain(view);
+        }
         let Some(full) = view.full.as_deref() else { return Self::compact(view) };
         let width = 330.0;
         let mut layout = Self { size: Size::new(width, 0.0), blocks: Vec::with_capacity(20) };
@@ -155,7 +228,7 @@ impl<'a> Layout<'a> {
 
     fn push(&mut self, gap: f32, height: f32, block: Block<'a>) {
         let inset = match block {
-            Block::Graph(_) | Block::Limiter { .. } => 0.0,
+            Block::Graph(_) | Block::Spark(_) | Block::Limiter { .. } => 0.0,
             Block::Strip(..) => 0.0,
             _ => PAD,
         };

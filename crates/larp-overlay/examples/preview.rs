@@ -38,6 +38,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("warning", warning.draw(&theme, scale, 1280.0))?;
     save("warning-narrow", warning.draw(&theme, scale, 400.0))?;
     save("limiter", Notice::Limiter(limiter()).draw(&theme, scale, 1280.0))?;
+    for (name, title, detail) in [("award", "Osiągnięcie #34", "Odblokowane"), ("award-en", "Achievement #7", "Unlocked")] {
+        let award = Notice::Award { title: title.into(), detail: detail.into(), rise: 100 };
+        save(name, award.draw(&theme, scale, 1280.0))?;
+    }
     let progress = Notice::Progress {
         headline: "Preparing shaders".into(),
         detail: None,
@@ -101,6 +105,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         perf.limiter = Some(Limiter { tip: Some("Lower the upscaling mode or draw distance".into()), ..limiter() });
         perf.full = Some(Box::new(full.clone()));
         save(&format!("f9-full{suffix}"), perf.draw(&theme, scale))?;
+        let new = PerfView { plain: true, ..perf.clone() };
+        save(&format!("f9-new-debug{suffix}"), new.draw(&theme, scale))?;
+        save(&format!("f9-new{suffix}"), PerfView { full: None, limiter: None, ..new }.draw(&theme, scale))?;
     }
     perf.full = None;
     let fast = PerfView {

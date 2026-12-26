@@ -717,6 +717,7 @@ mod sampler {
             let full = Size::of(self.toggles) == Size::Full;
             let rate = self.rate();
             PerfView {
+                plain: !overlay::classic_panel(),
                 version: overlay::version().into(),
                 fps: rate.map(|(fps, _)| fps as f32),
                 frame_ms: rate.map(|(_, ms)| ms),

@@ -48,20 +48,25 @@ pub(super) fn corner((width, height): (u32, u32), size: Size, percent: u32, posi
     }
     let unit = height as f32 / 720.0;
     let inset = (11.0 * unit).round() as u32;
-    let requested = (HUD_SCALE * unit * percent as f32 / 100.0).max(MIN_TEXT_SCALE);
+    // A size asked for under 100% goes under the smallest text too.
+    let requested = (HUD_SCALE * unit * percent as f32 / 100.0).max(MIN_TEXT_SCALE * percent.min(100) as f32 / 100.0);
     let scale = requested
         .min(width.checked_sub(2 * inset)? as f32 / size.width)
         .min(height.checked_sub(2 * inset)? as f32 / size.height);
     if scale < 0.5 {
         return None;
     }
-    let x = match position {
-        PanelPosition::TopLeft | PanelPosition::BottomLeft => inset,
-        _ => width - inset - (size.width * scale).round() as u32,
+    let free = |all: u32, panel: f32| (all - 2 * inset).saturating_sub((panel * scale).round() as u32);
+    let (free_x, free_y) = (free(width, size.width), free(height, size.height));
+    let x = inset + match position {
+        PanelPosition::TopLeft | PanelPosition::BottomLeft => 0,
+        PanelPosition::Custom(x, _) => (free_x * x.min(100) + 50) / 100,
+        _ => free_x,
     };
-    let y = match position {
-        PanelPosition::TopLeft | PanelPosition::TopRight => inset,
-        _ => height - inset - (size.height * scale).round() as u32,
+    let y = inset + match position {
+        PanelPosition::TopLeft | PanelPosition::TopRight => 0,
+        PanelPosition::Custom(_, y) => (free_y * y.min(100) + 50) / 100,
+        _ => free_y,
     };
     Some(Fit { x, y, scale, most: size.width })
 }
@@ -80,10 +85,26 @@ impl Room {
         match position {
             PanelPosition::TopLeft => self.corner_right = fit.x + width,
             PanelPosition::TopRight => self.corner_left = Some(fit.x),
-            PanelPosition::BottomLeft | PanelPosition::BottomRight => return,
+            // The notices stand at the top: only a panel in the upper half is in their way.
+            PanelPosition::Custom(x, y) if y < 50 => {
+                if x < 50 { self.corner_right = fit.x + width } else { self.corner_left = Some(fit.x) }
+            }
+            _ => return,
         }
         self.corner_bottom = fit.y + height;
     }
+}
+
+/// The bottom of the picture, in the middle; it comes up the last of the way as `rise` goes to 100.
+pub(super) fn award((width, height): (u32, u32), view: &Notice, rise: u8) -> Option<Fit> {
+    let unit = height as f32 / 720.0;
+    let scale = (HUD_SCALE * 1.2 * unit).max(MIN_TEXT_SCALE);
+    let most = (width as f32 / scale - 24.0).max(1.0);
+    let size = view.size(most);
+    let (w, h) = ((size.width * scale).round() as u32, (size.height * scale).round() as u32);
+    let below = (6.0 + 34.0 * f32::from(rise.min(100)) / 100.0) * unit;
+    let y = height.checked_sub(h + below.round() as u32)?;
+    Some(Fit { x: width.checked_sub(w)? / 2, y, scale, most })
 }
 
 pub(super) fn notice((width, height): (u32, u32), room: Room, view: &Notice) -> Option<Fit> {
@@ -132,6 +153,12 @@ mod tests {
 
     #[test]
     fn default_sizes_at_common_outputs() {
+        let award = Notice::Award { title: "Achievement #34".into(), detail: "Unlocked".into(), rise: 100 };
+        for output in [(1280, 720), (1440, 1080), (3440, 1440), (640, 360)] {
+            let (low, up) = (super::award(output, &award, 0).unwrap(), super::award(output, &award, 100).unwrap());
+            let h = (award.size(up.most).height * up.scale).round() as u32;
+            assert!(up.y < low.y && low.y + h < output.1, "{output:?}");
+        }
         let progress = Notice::Progress {
             headline: "Preparing shaders".into(), detail: None, done: Some((1, 2)), warning: None,
         };
@@ -216,10 +243,10 @@ mod tests {
         for percent in [75, 100, 125, 150, 200] {
             let fit = corner(output, compact, percent, PanelPosition::TopLeft).unwrap();
             assert_eq!((fit.x, fit.y), (17, 17));
-            let expected = (0.96 * percent as f32 / 100.0).max(11.0 / 13.5);
+            let expected = (0.96 * percent as f32 / 100.0).max(11.0 / 13.5 * percent.min(100) as f32 / 100.0);
             assert!((fit.scale - expected).abs() < 0.001);
         }
-        assert!(corner((1280, 720), compact, 75, PanelPosition::TopLeft).unwrap().scale * 13.5 >= 11.0);
+        assert!(corner((1280, 720), compact, 75, PanelPosition::TopLeft).unwrap().scale * 13.5 >= 8.2);
         let full = Size::new(316.0, 660.0);
         for output in [(1280, 720), (320, 720), (1920, 1080), (3840, 2160)] {
             let fit = corner(output, full, 200, PanelPosition::TopLeft).unwrap();
@@ -263,6 +290,22 @@ mod tests {
         let room = Room { corner_left: None, corner_right: 1170, corner_bottom: 320, top_bottom: 130 };
         assert!(notice((1280, 720), room, &alert).unwrap().y > room.corner_bottom);
         assert!(notice((1280, 720), Room { corner_bottom: 710, ..room }, &alert).is_none());
+    }
+
+    #[test]
+    fn any_place_keeps_the_panel_on_the_screen() {
+        let size = Size::new(290.0, 120.0);
+        for output in [(1280, 720), (1920, 1080), (3440, 1440)] {
+            for percent in [70, 100, 200] {
+                let at = |p| corner(output, size, percent, p).unwrap();
+                assert_eq!(at(PanelPosition::Custom(0, 0)), at(PanelPosition::TopLeft));
+                assert_eq!(at(PanelPosition::Custom(100, 0)), at(PanelPosition::TopRight));
+                assert_eq!(at(PanelPosition::Custom(100, 100)), at(PanelPosition::BottomRight));
+                let middle = at(PanelPosition::Custom(50, 50));
+                let w = (size.width * middle.scale).round() as u32;
+                assert!((middle.x + w / 2).abs_diff(output.0 / 2) <= 2);
+            }
+        }
     }
 
     #[test]

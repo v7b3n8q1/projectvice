@@ -14,6 +14,8 @@ import { state } from '../../state'
 import { esc } from '../../ui'
 import { renderKeybindsTab } from '../keybinds'
 import { renderLauncherRows } from '../settings-launcher-rows'
+import { renderSoundSample } from '../../achievement-sound'
+import { renderPanelPlace } from './panel-place'
 import { renderPresetRow, consoleField, renderConsoleProfileControl } from './presets'
 import type { Section } from './sections'
 import { renderCustomEnv, renderNeuralModel, renderNeuralReset } from '../../rdna-view'
@@ -99,11 +101,14 @@ function fields(keys: string[], filtering = false): string {
     if (key === 'rain_fix' && settingValue(key) === 'default') return ''
     if (!filtering) {
       if (hdrSliderFields.includes(key) && settingValue('hdr') !== 'on') return ''
-      if (key === 'panel_scale' && !state.config.launch.perfOverlay) return ''
       if (key === 'useMfgUnlocker' && !unlockerRelevant()) return ''
     }
     switch (key) {
       case 'graphicsPreset': return ''
+      // Both are set by dragging the preview under the position.
+      case 'panel_x': case 'panel_y': return ''
+      case 'achievementSample': return renderSoundSample()
+      case 'panel_position': return renderFieldByKey(key) + renderPanelPlace()
       case 'customEnv': return renderCustomEnv()
       case 'neuralModel': return state.definitions.has('neural_rendering') ? renderNeuralModel() : ''
       case 'neuralReset': return state.definitions.has('neural_style') ? renderNeuralReset() : ''

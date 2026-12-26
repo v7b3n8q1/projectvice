@@ -1,4 +1,4 @@
-use super::layout::{Block, TILE_GAP, CELL, CELL_GAP, CELL_LABEL, CELL_MAIN, COLUMN_GAP, Cell, LABEL, Layout, PAD, POOL_GAP, POOL_LABEL_X, ROW, TITLE, VALUE, gb, pool_rows};
+use super::layout::{Block, FIGURE, TILE_GAP, CELL, CELL_GAP, CELL_LABEL, CELL_MAIN, COLUMN_GAP, Cell, LABEL, Layout, PAD, POOL_GAP, POOL_LABEL_X, ROW, TITLE, VALUE, gb, pool_rows};
 use super::{FrameGeneration, Lows, PerfView, Vram, graph};
 use crate::text::{Face, TextStyle, baseline, fit, measure};
 use crate::{Canvas, Picture, Point, Rect, Rgb, Theme, widgets};
@@ -17,6 +17,13 @@ impl Layout<'_> {
                     let version = fit(version, VALUE, r.right() - end - 10.0);
                     right(&mut canvas, r.right(), y, &version, VALUE, t.muted);
                 }
+                Block::Heading(text) => {
+                    widgets::logo(&mut canvas, t, Point::new(r.x, r.y), ROW);
+                    let end = left(&mut canvas, r.x + ROW + 8.0, y, "ProjectVice", TITLE, t.fg);
+                    right(&mut canvas, r.right(), y, &fit(&text, LABEL, r.right() - end - 12.0), LABEL, t.muted);
+                }
+                Block::Figures(cells) => figures(&mut canvas, t, r, &cells),
+                Block::Spark(view) => graph::spark(&mut canvas, t, r, view),
                 Block::Strip(cells, view) => strip(&mut canvas, t, r, cells, view),
                 Block::Rate { displayed, real, ms } => rate(&mut canvas, t, r, displayed, real, ms),
                 Block::Resolution(render, fg) => resolution(&mut canvas, t, r, render, fg),
@@ -66,6 +73,20 @@ pub(super) fn right(c: &mut Canvas, x: f32, y: f32, text: &str, style: TextStyle
     let start = x - measure(text, style);
     left(c, start, y, text, style, colour);
     start
+}
+
+/// Figures in columns of one width, all of one size and on one line; the first one's label in the accent.
+fn figures(c: &mut Canvas, t: &Theme, r: Rect, cells: &[Cell]) {
+    let column = r.width / cells.len().max(1) as f32;
+    let widest = cells.iter().map(|cell| measure(&cell.value, FIGURE)).fold(1.0, f32::max);
+    let mut style = FIGURE;
+    style.size *= ((column - 8.0) / widest).min(1.0);
+    for (i, cell) in cells.iter().enumerate() {
+        let middle = r.x + column * (i as f32 + 0.5);
+        left(c, middle - measure(&cell.value, style) / 2.0, r.y + 17.0, &cell.value, style, t.fg);
+        let label = fit(cell.label, LABEL, column - 6.0);
+        left(c, middle - measure(&label, LABEL) / 2.0, r.bottom() - 8.0, &label, LABEL, if cell.main { t.accent } else { t.muted });
+    }
 }
 
 /// The compact panel: the rate, a cell for each figure and the frame times, on an accent line.
@@ -133,7 +154,7 @@ pub(super) fn backend(name: &str) -> &'static str {
     ["XeSS", "FSR", "DLSS", "MVFG"].into_iter().find(|known| name.eq_ignore_ascii_case(known)).unwrap_or(tr("Frame gen"))
 }
 
-fn badge(fg: &FrameGeneration) -> String {
+pub(super) fn badge(fg: &FrameGeneration) -> String {
     let backend = if fg.backend.is_empty() { tr("Frame gen") } else { &fg.backend };
     format!("{backend} {}", ratio(fg.ratio))
 }

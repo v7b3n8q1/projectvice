@@ -17,6 +17,7 @@ registerHooks({
     return next(specifier.startsWith('.') && !specifier.endsWith('.ts') ? specifier + '.ts' : specifier, context)
   },
 })
+const { sideMenu } = await import('../src/side.ts')
 const { settingsSections, startOnly, parents } = await import('../src/pages/settings/sections.ts')
 const { renderChoices } = await import('../src/ui.ts')
 const { highlighted, matchesTerms, searchAliases, searchTerms } = await import('../src/pages/settings/search.ts')
@@ -52,15 +53,12 @@ test('Arabic VRAM ranges isolate both ends together while each value stays isola
 })
 
 test('the search box advertises all three shortcuts', () => {
-  const s = { search: '', settingsTabs: [], config: {}, icons: {}, tx: String, esc: String,
-    profileLabel: String, renderProfileControls: () => '' }
-  runHandlers(s, 'renderSettings')
-  assert.match(s.renderSettings(), /id="setting-search"[^>]*aria-keyshortcuts="\/ Control\+k Control\+f"/)
+  assert.match(sideMenu(), /id="setting-search"[^>]*aria-keyshortcuts="\/ Control\+k Control\+f"/)
 })
 
 test('each editable launcher, title, path and binding setting has exactly one section', () => {
   const sections = settingsSections(definitions)
-  assert.equal(sections.length, 9)
+  assert.equal(sections.length, 10)
   assert.equal(raw.length, 81)
   assert.deepEqual(sections.find(s => s.id === 'experimental').keys, raw.map(m => m[1]))
   const actions = [...bindings.match(/const ACTION_KEYS:[^=]+= &(\[[^;]+\]);/)[1].matchAll(/"(\w+)"/g)].map(m => m[1])
@@ -72,7 +70,8 @@ test('each editable launcher, title, path and binding setting has exactly one se
     // vodka-rdna: the hardware-gated tier cards and the custom environment variables.
     'graphicsPreset', 'customEnv', 'neuralModel', 'neuralReset',
     // The overlays' looks, from larp-hle's settings/panels.rs (settings.rs of the launcher).
-    'panel_position', 'menu_scale', 'overlay_opacity',
+    'panel_position', 'panel_style', 'panel_x', 'panel_y', 'menu_scale', 'overlay_opacity',
+    'achievement_sound', 'achievement_volume', 'achievementSample',
     // Upstream rows this core does not define yet: they hide until it does.
     ...['panel_scale', 'perf_alerts'].filter(key => !definitions.some(def => def.key === key)),
   ]
@@ -127,7 +126,7 @@ test('both curve controls select Linear for missing and explicit linear values',
 
 test('percentage sliders round-trip all runtime choices, including irregular steps and 100% defaults', () => {
   assert.deepEqual([...percentageKeys].sort(), [
-    'crowd_density', 'draw_scale', 'left_stick_sensitivity', 'menu_scale', 'overlay_opacity', 'panel_scale', 'right_stick_sensitivity', 'traffic_density',
+    'achievement_volume', 'crowd_density', 'draw_scale', 'left_stick_sensitivity', 'menu_scale', 'overlay_opacity', 'panel_scale', 'right_stick_sensitivity', 'traffic_density',
   ])
   for (const key of percentageKeys) {
     // menu_scale and overlay_opacity live in larp-hle's settings/panels.rs.
@@ -350,10 +349,10 @@ test('section reset requires confirmation, cannot run through filters and only r
   assert.equal(state.config.launch.console, 'series-s')
 })
 
-test('the six settings tabs link to distinct subviews and expose automatic runtime installation', () => {
+test('the seven settings tabs link to distinct subviews and expose automatic runtime installation', () => {
   const sections = settingsSections(definitions)
   assert.deepEqual(sections.filter(s => !parents[s.id]).map(s => s.label),
-    ['Graphics', 'Display', 'Controls', 'Game', 'Launcher', 'Advanced'])
+    ['Graphics', 'Display', 'Controls', 'F9 counter', 'Game', 'Launcher', 'Advanced'])
   assert.deepEqual(parents, { keybinds: 'controls', experimental: 'advanced', version: 'launcher' })
   for (const [link, parent] of Object.entries(parents)) {
     assert.ok(sections.find(s => s.id === parent).keys.includes(link))

@@ -365,9 +365,9 @@ test('PlayStation input uses one localized select and preserves effects while SD
   }
 })
 
-test('Display groups the F9 size with its switch and translates both the label and hint', async () => {
-  const overlay = groups.display.find(([, keys]) => keys.includes('perfOverlay'))[1]
-  assert.deepEqual(overlay.slice(0, 3), ['perfOverlay', 'panel_scale', 'perf_alerts'])
+test('the F9 counter has a section that groups its size with its switch and translates both the label and hint', async () => {
+  const overlay = groups.overlay.find(([, keys]) => keys.includes('perfOverlay'))[1]
+  assert.deepEqual(overlay.slice(0, 4), ['perfOverlay', 'panel_style', 'panel_scale', 'panel_position'])
   for (const code of languages) {
     const catalog = (await import('../src/locales/' + code + '.ts')).default
     assert.ok(catalog[settingCopy.panel_scale.label], code)
@@ -441,7 +441,7 @@ test('Frame Warp and reach show localized requirements and preserve degree choic
 
 test('the shared shell keeps preparation results and cancellation available during setup', () => {
   const render = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'launchNotices')
-  const state = { tx: esc, icons: {}, updateMenu: () => '' }
+  const state = { tx: esc, icons: {}, updateMenu: () => '', homeChips: () => '', homeLinks: () => '' }
   const bar = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'actionbar')
   runInNewContext(launcherScript(render.getText().replace(/^export /, '') + '\n' + bar.getText()), state)
   const ok = { state: 'ok' }
@@ -684,7 +684,7 @@ test('startup recovery renders localized notices and opens only the relevant des
     }
   }
   const state = {
-    primaryTab: () => state.tab, subTabs: {}, navigate: () => false,
+    primaryTab: () => state.tab, tabButton: () => 'tab-' + state.tab, sidePages: ['System'], subTabs: {}, navigate: () => false,
     Element, capturedButton: null, drawSettingsTabContent() {}, settingsTab: "keybinds", async refreshPcChecks() {}, updateSystemBadge() {},
     app: { addEventListener(type, handler) { handlers[type] = handler } },
     document: {

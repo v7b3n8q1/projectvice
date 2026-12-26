@@ -32,7 +32,7 @@ type NoticeAction = { label: string; action: string; primary?: boolean }
 class LauncherState {
   boot!: Bootstrap
   config!: Config
-  tab: Tab = 'Settings'
+  tab: Tab = 'Home'
   subTab = ''
   hardware: Hardware | undefined
   hardwarePending = true
@@ -40,6 +40,8 @@ class LauncherState {
   vramObserved?: import('./budget').VramObserved
   values: Values = {}
   definitions = new Map<string, Definition>()
+  /** What each player has done, by id. */
+  records: Record<string, import('./types').PlayerRecord> = {}
   process: DiagnosticStatus | undefined
   starting = false
   stopping = false

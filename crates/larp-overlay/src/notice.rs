@@ -15,6 +15,8 @@ pub enum Notice {
     Limiter(Limiter),
     /// Work before or during play, with a bar while its length is known.
     Progress { headline: String, detail: Option<String>, done: Option<(u64, u64)>, warning: Option<String> },
+    /// An achievement, on a pill of its own. `rise` is how far it has come up, in percent.
+    Award { title: String, detail: String, rise: u8 },
 }
 
 impl Notice {
@@ -29,6 +31,9 @@ impl Notice {
     }
 
     pub fn draw_with_opacity(&self, theme: &Theme, scale: f32, most: f32, opacity: u32) -> Picture {
+        if let Self::Award { title, detail, .. } = self {
+            return award(title, detail, theme, scale, most);
+        }
         let layout = self.layout(most);
         let Size { width, height } = layout.size;
         let mut canvas = Canvas::panel(layout.size, scale, theme.bg, opacity);
@@ -61,6 +66,7 @@ impl Notice {
             Self::Progress { headline, detail, done, warning } => {
                 progress(headline, detail.as_deref(), *done, warning.as_deref())
             }
+            Self::Award { title, detail, .. } => Layout { size: award_size(title, detail, most), ..Layout::default() },
         }
     }
 }
@@ -92,6 +98,40 @@ impl Layout<'_> {
         let at = Point::new(x, text::baseline(middle, style));
         self.lines.push(Line { at, text, style, tone });
     }
+}
+
+const AWARD_HEIGHT: f32 = 64.0;
+const AWARD_TEXT: f32 = 70.0;
+const AWARD_TITLE: TextStyle = TextStyle::new(Face::Heading, 18.0);
+const AWARD_DETAIL: TextStyle = TextStyle::new(Face::Regular, 14.0);
+
+fn award_size(title: &str, detail: &str, most: f32) -> Size {
+    let text = text::measure(title, AWARD_TITLE).max(text::measure(detail, AWARD_DETAIL));
+    Size::new((AWARD_TEXT + text + 34.0).max(250.0).min(most), AWARD_HEIGHT)
+}
+
+/// A pill: a cup on a round of the accent, what was unlocked, and a line of the accent under it.
+fn award(title: &str, detail: &str, theme: &Theme, scale: f32, most: f32) -> Picture {
+    let size = award_size(title, detail, most);
+    let middle = size.height / 2.0;
+    let mut canvas = Canvas::panel(size, scale, theme.bg, 100);
+    canvas.outline(Rect::new(0.0, 0.0, size.width, size.height), middle, 1.5, theme.line_strong);
+    let center = Point::new(middle, middle);
+    canvas.circle(center, 23.0, theme.accent);
+    let ink = theme.on_accent;
+    let at = |x: f32, y: f32| Point::new(center.x + x, center.y + y);
+    canvas.polygon(&[at(-6.5, -11.0), at(6.5, -11.0), at(6.0, -2.5), at(3.0, 2.5), at(-3.0, 2.5), at(-6.0, -2.5)], ink);
+    for side in [-1.0, 1.0] {
+        canvas.line(&[at(6.0 * side, -8.5), at(10.0 * side, -8.5), at(9.0 * side, -3.5), at(5.0 * side, -0.5)], 1.8, ink);
+    }
+    canvas.fill(Rect::new(center.x - 1.4, center.y + 2.0, 2.8, 6.0), ink);
+    canvas.rounded(Rect::new(center.x - 6.5, center.y + 7.5, 13.0, 3.2), 1.2, ink);
+    let room = size.width - AWARD_TEXT - 30.0;
+    for (text, style, y, colour) in [(title, AWARD_TITLE, 24.5, theme.fg), (detail, AWARD_DETAIL, 43.5, theme.muted)] {
+        canvas.text(Point::new(AWARD_TEXT, text::baseline(y, style)), &text::fit(text, style, room), style, colour);
+    }
+    canvas.fill(Rect::new(AWARD_TEXT, size.height - 6.5, room.max(0.0), 2.0), theme.accent);
+    canvas.finish(middle)
 }
 
 const ICON_WIDTH: f32 = 56.0;
