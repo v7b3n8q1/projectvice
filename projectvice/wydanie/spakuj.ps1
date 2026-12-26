@@ -9,13 +9,12 @@ Copy-Item "$src\target-wydanie\release\vodka.exe" "$out\ProjectVice.exe"; Copy-I
 & "$pv\ikona-exe.ps1" -Exe "$out\ProjectVice.exe" -Ico "$pv\ProjectVice.ico" | Out-Null
 foreach ($d in 'D3D12', 'fsr') { Copy-Item -Recurse "$inst\$d" "$out\$d" }
 Copy-Item "$inst\SDL3.dll", "$inst\sdl3-license.txt", "$src\LICENSE" $out; Copy-Item "$z\pakiet\sdk\msvcp140.dll", "$z\pakiet\sdk\vcruntime140.dll", "$z\pakiet\sdk\vcruntime140_1.dll" $out
-Copy-Item "$inst\licenses\*" "$out\licenses"; Copy-Item "$pv\instalator\OFL.txt" "$out\licenses\Archivo-OFL.txt"; Copy-Item "$src\docs\vodka-rdna\README.md" "$out\licenses\vodka-rdna-README.md"
+Copy-Item "$inst\licenses\*" "$out\licenses"; Copy-Item "$pv\instalator\OFL.txt" "$out\licenses\Archivo-OFL.txt"; Remove-Item "$out\licenses\vodka-rdna-README.md" -ErrorAction SilentlyContinue
 Copy-Item "$src\scripts\get-runtimes.ps1", "$src\scripts\shader-pack.sha256" "$out\scripts"; New-Item -ItemType File "$out\projectvice-portable.txt" | Out-Null
 # VODKA 0.8.1's replacement shaders: only the files its manifest lists, each with the listed hash; their sources are in shaders\vodka-0.8.1
 New-Item -ItemType Directory "$out\shader-replace" | Out-Null; $m = Get-Content "$inst\shader-pack-manifest.json" -Raw | ConvertFrom-Json; if ($m.tag -ne 'v0.8.1') { throw "shader pack $($m.tag): its sources are not here" }
 foreach ($f in $m.files.PSObject.Properties) { $p = "$inst\shader-replace\$($f.Name)"; if ((Get-FileHash $p).Hash -ne $f.Value) { throw "shader pack: $($f.Name)" }; if ($f.Name -like '*.dxil' -and -not (Test-Path "$src\shaders\vodka-0.8.1\$($f.Name -replace 'dxil$', 'hlsl')")) { throw "no source: $($f.Name)" }; Copy-Item $p "$out\shader-replace" }
 Copy-Item "$inst\shader-pack-manifest.json" $out
-foreach ($t in @("$me\README.txt")) { [IO.File]::WriteAllText("$out\$(Split-Path $t -Leaf)", ([IO.File]::ReadAllText($t) -replace "`r?`n", "`r`n"), (New-Object Text.UTF8Encoding $true)) }
 function Pack($from, $zip, $prefix, $skip) { $a = [IO.Compression.ZipFile]::Open($zip, 'Create'); try { foreach ($f in [IO.Directory]::EnumerateFiles($from, '*', 'AllDirectories')) { $r = $f.Substring($from.Length + 1).Replace('\', '/'); if ($skip -and "/$r" -match $skip) { continue }; [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($a, $f, "$prefix/$r", 'Optimal') } } finally { $a.Dispose() } }
 # nothing personal and nothing of the game in what goes out
 $me2 = [regex]::Escape($env:USERNAME) + '|norfi' + 'czek'
@@ -28,7 +27,7 @@ foreach ($keep in 'launcher\src-tauri\icons\icon.png', 'projectvice\logo.png') {
 $bad = @(Personal ([IO.Directory]::EnumerateFiles($s, '*', 'AllDirectories') | Where-Object { (Get-Item -LiteralPath $_).Length -lt 20MB })); if ($bad) { "source, personal data in: $($bad -join ', ')"; throw 'source' }
 Pack $s "$rel\ProjectVice-$v-source.zip" "ProjectVice-$v-source" $null
 # the same tree, ready for a repository
-$gh = "$rel\github"; if (Test-Path "$gh\.git") { throw "$gh holds a git repository: not replaced" }; if (Test-Path $gh) { Remove-Item -Recurse -Force $gh }; Copy-Item -Recurse $s $gh; Remove-Item -Recurse -Force $s
+$gh = "$rel\github"; robocopy $s $gh /MIR /XD "$gh\.git" /NFL /NDL /NJH /NJS /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy github $LASTEXITCODE" }; Remove-Item -Recurse -Force $s
 # the installer: Uninstall.exe goes inside it
 $net = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'; $bin = "$pv\instalator\bin"; New-Item -ItemType Directory -Force $bin | Out-Null
 $refs = 'System.dll', 'System.Core.dll', 'System.Xaml.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Management.dll', 'System.IO.Compression.dll', 'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll' | ForEach-Object { "/r:$net\$_" }
