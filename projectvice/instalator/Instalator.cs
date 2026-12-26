@@ -43,6 +43,9 @@ static class Program
     {
         Func<string, bool> has = a => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
         Func<string, string> value = a => args.Where(x => x.StartsWith(a, StringComparison.OrdinalIgnoreCase)).Select(x => x.Substring(a.Length).Trim('"')).FirstOrDefault();
+#if PODGLAD
+        new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; new Wizard(@"C:\Games\ProjectVice").Shots(args[0]); return 0;
+#endif
         try
         {
 #if UNINSTALLER
@@ -289,8 +292,36 @@ class Wizard
     bool keep = true;
 #endif
 
+#if PODGLAD
+    public void Shots(string to)
+    {
+        Window.WindowStartupLocation = WindowStartupLocation.Manual; Window.Left = -4000; Window.ShowInTaskbar = false; Window.Show();
+        foreach (string l in Langs) for (int i = 0; i < Names.Length; i++)
+        {
+            lang = l; Go(i); var f = new System.Windows.Threading.DispatcherFrame(); var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
+            t.Tick += (s, e) => { t.Stop(); f.Continue = false; }; t.Start(); System.Windows.Threading.Dispatcher.PushFrame(f);
+            var v = (FrameworkElement)Window.Content; var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)v.ActualWidth, (int)v.ActualHeight, 96, 96, PixelFormats.Pbgra32); b.Render(v);
+            var e2 = new System.Windows.Media.Imaging.PngBitmapEncoder(); e2.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(b)); using (var o = File.Create(Path.Combine(to, l + "-" + i + ".png"))) e2.Save(o);
+        }
+    }
+#endif
     static Brush B(string c) { var b = (Brush)new BrushConverter().ConvertFromString(c); b.Freeze(); return b; }
-    static readonly Brush Red = B("#D91C2B"), Dim = B("#B4B4B8"), Raised = B("#262628"), Line = B("#29292B"), White = Brushes.White;
+    static readonly Brush Red = B("#E42539"), Dim = B("#A6A6AE"), Subtle = B("#72727B"), Panel = B("#121214"), Line = B("#29292E"), Ok = B("#4ADE80"), Warn = B("#FBBF24"), White = B("#F4F4F5");
+    const double Inner = 648; // a card's inside
+    // stroked icons on a 24 by 24 grid
+    const string Home = "M3,11 L12,3.5 L21,11 M5.5,9.5 V20 H18.5 V9.5 M10,20 V14 H14 V20", Paper = "M14,3 H6 V21 H18 V7 Z M14,3 V7 H18 M9,12 H15 M9,16 H13", Folder = "M3,19 V5.5 H9.5 L11.5,8 H21 V19 Z",
+        Down = "M12,3.5 V15 M7,10.5 L12,15.5 L17,10.5 M4,20 H20", Tick = "M4.5,12.5 L10,18 L19.5,7", Bin = "M4,7 H20 M9,7 V4 H15 V7 M6.5,7 L7.5,20.5 H16.5 L17.5,7", Bang = "M12,5 V13.5 M12,18 V18.6";
+    static UIElement Icon(string data, double size, Brush c, double width)
+    {
+        var p = new System.Windows.Shapes.Path { Data = Geometry.Parse(data), Stroke = c, StrokeThickness = width, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+        var g = new Canvas { Width = 24, Height = 24 }; g.Children.Add(p); return new Viewbox { Width = size, Height = size, Child = g };
+    }
+    static Border Card(UIElement inside, bool lit)
+    {
+        Brush fill = lit ? new LinearGradientBrush((Color)ColorConverter.ConvertFromString("#351519"), (Color)ColorConverter.ConvertFromString("#121214"), new Point(0, 0), new Point(0.62, 0.3)) : Panel;
+        return new Border { Child = inside, Background = fill, BorderBrush = lit ? B("#6B1F2A") : Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 15, 18, 15), Margin = new Thickness(0, 0, 0, 14) };
+    }
+    static Border Badge(UIElement inside, double size, string fill) { return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.28), Background = B(fill), Child = inside, VerticalAlignment = VerticalAlignment.Center }; }
 
     string L(string en, string pl, string de, string ru) { return lang == "pl" ? pl : lang == "de" ? de : lang == "ru" ? ru : en; }
 
@@ -319,6 +350,7 @@ class Wizard
         try { using (var i = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location)) Window.Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(i.Handle, Int32Rect.Empty, null); } catch { }
 #if !UNINSTALLER
         Installer.Installed(out oldVersion);
+        string free; if (oldVersion == null && Installer.Problem(dir, out free) == "other" && free != null) dir = free; // the usual folder holds other files: one of its own inside it
 #endif
         Go(0);
     }
@@ -350,8 +382,10 @@ class Wizard
 
 #if !UNINSTALLER
     string[] Names { get { return new[] { L("Welcome", "Start", "Start", "Начало"), L("License", "Licencja", "Lizenz", "Лицензия"), L("Folder", "Folder", "Ordner", "Папка"), L("Installing", "Instalacja", "Installation", "Установка"), L("Done", "Gotowe", "Fertig", "Готово") }; } }
+    static readonly string[] Icons = { Home, Paper, Folder, Down, Tick };
 #else
-    string[] Names { get { return new[] { L("Uninstall", "Odinstaluj", "Deinstallieren", "Удаление"), L("Removing", "Usuwanie", "Entfernen", "Удаляю"), L("Done", "Gotowe", "Fertig", "Готово") }; } }
+    string[] Names { get { return new[] { L("Uninstall", "Odinstaluj", "Entfernen", "Удаление"), L("Removing", "Usuwanie", "Läuft", "Удаляю"), L("Done", "Gotowe", "Fertig", "Готово") }; } }
+    static readonly string[] Icons = { Bin, "M6,6 L18,18 M18,6 L6,18", Tick };
 #endif
 
     public void Go(int to)
@@ -359,10 +393,9 @@ class Wizard
         step = to; var names = Names; steps.Children.Clear();
         for (int i = 0; i < names.Length; i++)
         {
-            var t = T(names[i], 14.5, i == step ? White : B(i < step ? "#B4B4B8" : "#6E6E74"), FontWeights.SemiBold);
-            var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = i <= step ? Red : B("#39393C"), Margin = new Thickness(0, 0, 13, 0), VerticalAlignment = VerticalAlignment.Center };
-            var row = new StackPanel { Orientation = Orientation.Horizontal }; row.Children.Add(dot); row.Children.Add(t);
-            steps.Children.Add(new Border { Child = row, Padding = new Thickness(14, 10, 12, 10), CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 3), Background = i == step ? B("#1E1E20") : Brushes.Transparent });
+            var t = T(names[i], 12, i == step ? White : i < step ? Dim : Subtle, FontWeights.SemiBold); t.HorizontalAlignment = HorizontalAlignment.Center; t.TextWrapping = TextWrapping.NoWrap; t.Margin = new Thickness(0, 5, 0, 0);
+            var tile = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; tile.Children.Add(Icon(i < step ? Tick : Icons[i], 21, i == step ? Red : i < step ? Ok : Subtle, 1.8)); tile.Children.Add(t);
+            steps.Children.Add(new Border { Child = tile, Height = 64, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 4), BorderThickness = new Thickness(1), Background = i == step ? B("#26E42539") : Brushes.Transparent, BorderBrush = i == step ? B("#73E42539") : Brushes.Transparent });
         }
         cancel.Content = L("Cancel", "Anuluj", "Abbrechen", "Отмена"); back.Content = L("Back", "Wstecz", "Zurück", "Назад"); next.Content = L("Next", "Dalej", "Weiter", "Далее");
         back.Visibility = Visibility.Collapsed; cancel.Visibility = Visibility.Visible; next.Visibility = Visibility.Visible; next.IsEnabled = true;
@@ -378,16 +411,17 @@ class Wizard
 
     StackPanel Title(string s)
     {
-        var p = new StackPanel(); var t = T(s, 28, White, FontWeights.ExtraBold); t.Margin = new Thickness(0, 0, 0, 14); p.Children.Add(t); return p;
+        var p = new StackPanel(); var t = T(s, 26, White, FontWeights.ExtraBold); t.Margin = new Thickness(0, 0, 0, 10); p.Children.Add(t); return p;
     }
 
     void Progress(StackPanel p)
     {
         back.Visibility = Visibility.Collapsed; next.Visibility = Visibility.Collapsed;
-        percent = T("0%", 40, White, FontWeights.ExtraBold); percent.Margin = new Thickness(0, 18, 0, 10); p.Children.Add(percent);
-        bar = new Border { Background = Red, CornerRadius = new CornerRadius(3), Width = 0, HorizontalAlignment = HorizontalAlignment.Left };
-        p.Children.Add(new Border { Background = B("#39393C"), CornerRadius = new CornerRadius(3), Height = 6, Width = 440, HorizontalAlignment = HorizontalAlignment.Left, Child = bar });
-        file = T("", 12.5, Dim, FontWeights.Medium); file.Margin = new Thickness(0, 12, 0, 0); file.TextTrimming = TextTrimming.CharacterEllipsis; file.TextWrapping = TextWrapping.NoWrap; p.Children.Add(file);
+        var c = new StackPanel(); percent = T("0%", 40, White, FontWeights.ExtraBold); percent.Margin = new Thickness(0, 0, 0, 10); c.Children.Add(percent);
+        bar = new Border { Background = (Brush)Window.FindResource("Slab"), CornerRadius = new CornerRadius(4), Width = 0, HorizontalAlignment = HorizontalAlignment.Left };
+        c.Children.Add(new Border { Background = B("#29292E"), CornerRadius = new CornerRadius(4), Height = 8, Width = Inner, HorizontalAlignment = HorizontalAlignment.Left, Child = bar });
+        file = T("", 12.5, Dim, FontWeights.Medium); file.Margin = new Thickness(0, 12, 0, 0); file.TextTrimming = TextTrimming.CharacterEllipsis; file.TextWrapping = TextWrapping.NoWrap; c.Children.Add(file);
+        p.Children.Add(Card(c, true));
     }
     DateTime shown;
     void Report(double part, string name)
@@ -396,7 +430,7 @@ class Wizard
         Window.Dispatcher.BeginInvoke((Action)(() =>
         {
             percent.Text = Math.Floor(part * 100) + "%"; file.Text = name;
-            bar.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(440 * part, TimeSpan.FromMilliseconds(120)));
+            bar.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(Inner * part, TimeSpan.FromMilliseconds(120)));
         }));
     }
     void Work(Action work, int after, int onError)
@@ -417,6 +451,49 @@ class Wizard
 
 #if !UNINSTALLER
     [DllImport("kernel32.dll")] static extern bool IsProcessorFeaturePresent(uint feature);
+    [DllImport("kernel32.dll")] static extern bool GetPhysicallyInstalledSystemMemory(out ulong kb);
+    static object Reg(string key, string name) { try { using (var k = Registry.LocalMachine.OpenSubKey(key)) return k == null ? null : k.GetValue(name); } catch { return null; } }
+
+    // The rows of "This computer": label, what it has, whether that will do (null: not known)
+    List<Tuple<string, string, bool?>> Computer()
+    {
+        var r = new List<Tuple<string, string, bool?>>();
+        const string nt = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion"; int build; int.TryParse(Reg(nt, "CurrentBuildNumber") as string, out build);
+        r.Add(Tuple.Create("Windows", build == 0 ? "?" : (build >= 22000 ? "Windows 11" : build >= 10240 ? "Windows 10" : "Windows") + (Environment.Is64BitOperatingSystem ? ", 64-bit" : ", 32-bit"), build == 0 ? null : (bool?)(build >= 10240 && Environment.Is64BitOperatingSystem)));
+        string cpu = (Reg(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString") as string ?? "?").Trim(); bool avx2 = IsProcessorFeaturePresent(40);
+        r.Add(Tuple.Create(L("Processor", "Procesor", "Prozessor", "Процессор"), cpu + (avx2 ? "" : L(" (no AVX2: ProjectVice will not start)", " (brak AVX2: ProjectVice się nie uruchomi)", " (kein AVX2: ProjectVice startet nicht)", " (нет AVX2: ProjectVice не запустится)")), (bool?)avx2));
+        // the card with the most memory of its own
+        string card = null; long most = -1;
+        for (int i = 0; i < 12; i++)
+        {
+            string k = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\" + i.ToString("0000"); string n = Reg(k, "DriverDesc") as string; if (n == null) continue;
+            object m = Reg(k, "HardwareInformation.qwMemorySize"); long v = m is long ? (long)m : 0; if (v > most) { most = v; card = n; }
+        }
+        bool known = card != null && System.Text.RegularExpressions.Regex.IsMatch(card, @"(Radeon.*RX [679]\d{3}|GeForce RTX)", System.Text.RegularExpressions.RegexOptions.IgnoreCase); double gb = most / 1073741824.0;
+        r.Add(Tuple.Create(L("Graphics card", "Karta graficzna", "Grafikkarte", "Видеокарта"), card == null ? "?" : card + (gb >= 1 ? ", " + Math.Round(gb) + " GB" : ""), card == null ? null : (bool?)(known && gb > 7.4)));
+        ulong kb; bool ram = GetPhysicallyInstalledSystemMemory(out kb); double have = kb / 1048576.0;
+        r.Add(Tuple.Create(L("Memory", "Pamięć RAM", "Arbeitsspeicher", "Память"), ram ? Math.Round(have) + " GB" : "?", ram ? (bool?)(have > 15) : null));
+        return r;
+    }
+    Border ComputerCard()
+    {
+        var rows = Computer(); var all = new StackPanel(); bool good = rows.All(x => x.Item3 == true);
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) }; var tick = Icon(good ? Tick : Bang, 20, good ? Ok : Warn, 2.2); var badge = Badge(tick, 40, good ? "#294ADE80" : "#29FBBF24"); badge.Margin = new Thickness(0, 0, 14, 0); head.Children.Add(badge);
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; words.Children.Add(T(good ? L("This computer is ready", "Ten komputer się nadaje", "Dieser PC ist geeignet", "Этот компьютер подходит") : L("Check this computer", "Sprawdź ten komputer", "Prüfe diesen PC", "Проверьте этот компьютер"), 16, White, FontWeights.ExtraBold));
+        words.Children.Add(T(L("Needed: Radeon RX 6000 or GeForce RTX, 8 GB, and 16 GB of RAM.", "Potrzeba: Radeon RX 6000 lub GeForce RTX, 8 GB, i 16 GB RAM.", "Nötig: Radeon RX 6000 oder GeForce RTX, 8 GB, und 16 GB RAM.", "Нужно: Radeon RX 6000 или GeForce RTX, 8 ГБ, и 16 ГБ ОЗУ."), 13, Dim, FontWeights.Medium)); head.Children.Add(words); all.Children.Add(head);
+        foreach (var x in rows)
+        {
+            var row = new Grid { Height = 27 }; row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) }); row.ColumnDefinitions.Add(new ColumnDefinition()); row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            var a = T(x.Item1, 13, Dim, FontWeights.Medium); var b = T(x.Item2, 13, White, FontWeights.SemiBold); b.TextWrapping = TextWrapping.NoWrap; b.TextTrimming = TextTrimming.CharacterEllipsis; var m = Icon(x.Item3 == true ? Tick : Bang, 15, x.Item3 == true ? Ok : Warn, 2.6);
+            a.VerticalAlignment = b.VerticalAlignment = VerticalAlignment.Center; ((FrameworkElement)m).VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(b, 1); Grid.SetColumn(m, 2); row.Children.Add(a); row.Children.Add(b); row.Children.Add(m); all.Children.Add(row);
+        }
+        return Card(all, false);
+    }
+    Border Step(string n, string text)
+    {
+        var row = new DockPanel(); var k = T(n, 14, Red, FontWeights.ExtraBold); k.HorizontalAlignment = HorizontalAlignment.Center; k.VerticalAlignment = VerticalAlignment.Center; var badge = Badge(k, 30, "#33E42539"); badge.Margin = new Thickness(0, 0, 14, 0); row.Children.Add(badge);
+        var t = T(text, 14, White, FontWeights.SemiBold); t.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(t); var c = Card(row, false); c.Padding = new Thickness(14, 10, 14, 10); c.Margin = new Thickness(0, 0, 0, 8); return c;
+    }
 
     StackPanel Build()
     {
@@ -427,17 +504,8 @@ class Wizard
                 "Uruchamia twoją kopię gry z Xbox Series na komputerze z Windows. Plików gry tu nie ma: folder gry wskażesz po instalacji.",
                 "Startet deine eigene Kopie des Xbox-Series-Spiels auf einem Windows-PC. Spieldateien sind nicht dabei: Den Spielordner wählst du nach der Installation.",
                 "Запускает вашу копию игры для Xbox Series на ПК с Windows. Файлов игры здесь нет: папку игры вы выберете после установки.")));
-            p.Children.Add(Body(L("Needs: Windows 10 or 11 (64-bit), a processor with AVX2, a DirectX 12 graphics card (AMD Radeon RX 6000 or NVIDIA GeForce RTX and newer) and 16 GB of RAM.",
-                "Wymagania: Windows 10 lub 11 (64-bit), procesor z AVX2, karta graficzna DirectX 12 (AMD Radeon RX 6000 lub NVIDIA GeForce RTX i nowsze) oraz 16 GB RAM.",
-                "Benötigt: Windows 10 oder 11 (64-Bit), einen Prozessor mit AVX2, eine DirectX-12-Grafikkarte (AMD Radeon RX 6000 oder NVIDIA GeForce RTX und neuer) und 16 GB RAM.",
-                "Нужно: Windows 10 или 11 (64-бит), процессор с AVX2, видеокарта DirectX 12 (AMD Radeon RX 6000 или NVIDIA GeForce RTX и новее) и 16 ГБ памяти.")));
-            bool avx2 = IsProcessorFeaturePresent(40);
-            if (!avx2 || !Environment.Is64BitOperatingSystem)
-            {
-                var w = T(L("This processor has no AVX2: ProjectVice will not start on it.", "Ten procesor nie ma AVX2: ProjectVice się na nim nie uruchomi.", "Dieser Prozessor hat kein AVX2: ProjectVice startet darauf nicht.", "У этого процессора нет AVX2: ProjectVice на нём не запустится."), 14, B("#F5B93D"), FontWeights.SemiBold);
-                w.Margin = new Thickness(0, 0, 0, 12); p.Children.Add(w);
-            }
             if (oldVersion != null) p.Children.Add(Body(L("Installed now: {0}. Your saves and settings stay.", "Teraz zainstalowana: {0}. Zapisy i ustawienia zostaną.", "Derzeit installiert: {0}. Spielstände und Einstellungen bleiben.", "Сейчас установлена: {0}. Сохранения и настройки останутся.").Replace("{0}", oldVersion)));
+            p.Children.Add(ComputerCard());
             var seg = new StackPanel { Orientation = Orientation.Horizontal };
             string[] names = { "English", "Polski", "Deutsch", "Русский" };
             for (int i = 0; i < 4; i++)
@@ -445,7 +513,7 @@ class Wizard
                 string l = Langs[i]; var r = new RadioButton { Content = names[i], IsChecked = l == lang, Style = (Style)Window.FindResource("Seg"), GroupName = "lang" };
                 r.Click += (s, e) => { lang = l; Go(0); }; seg.Children.Add(r);
             }
-            p.Children.Add(new Border { Background = Brushes.Black, CornerRadius = new CornerRadius(8), Padding = new Thickness(3), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0), Child = seg });
+            p.Children.Add(new Border { Background = Panel, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18), Padding = new Thickness(3), HorizontalAlignment = HorizontalAlignment.Left, Child = seg });
             return p;
         }
         if (step == 1)
@@ -454,7 +522,7 @@ class Wizard
             var p = Title(L("Free software, GPL-3.0", "Wolne oprogramowanie, GPL-3.0", "Freie Software, GPL-3.0", "Свободная программа, GPL-3.0"));
             p.Children.Add(Body(L("You may use, share and change ProjectVice under this license. It comes with no warranty.", "Możesz używać ProjectVice, udostępniać go i zmieniać na zasadach tej licencji. Nie ma na niego gwarancji.", "Du darfst ProjectVice unter dieser Lizenz nutzen, weitergeben und ändern. Es gibt keine Gewährleistung.", "ProjectVice можно использовать, распространять и изменять по этой лицензии. Гарантий нет.")));
             string text; using (var r = new StreamReader(Program.Resource("license.txt"))) text = r.ReadToEnd();
-            p.Children.Add(new TextBox { Text = text, IsReadOnly = true, Height = 212, FontFamily = new FontFamily("Consolas"), FontSize = 10.5, Background = Brushes.Black, Foreground = Dim, BorderThickness = new Thickness(0), Padding = new Thickness(10), VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            p.Children.Add(Card(new TextBox { Text = text, IsReadOnly = true, Height = 268, FontFamily = new FontFamily("Consolas"), FontSize = 11.5, Background = Brushes.Transparent, Foreground = Dim, BorderThickness = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, false));
             return p;
         }
         if (step == 2)
@@ -462,14 +530,14 @@ class Wizard
             back.Visibility = Visibility.Visible; next.Content = oldVersion == null ? L("Install", "Instaluj", "Installieren", "Установить") : L("Update", "Aktualizuj", "Aktualisieren", "Обновить");
             var p = Title(L("Where to install", "Gdzie zainstalować", "Wohin installieren", "Куда установить"));
             p.Children.Add(Body(L("Prepared shaders and saves are kept in this folder too.", "W tym folderze będą też przygotowane shadery i zapisy.", "In diesem Ordner liegen später auch die vorbereiteten Shader und Spielstände.", "В этой папке будут и подготовленные шейдеры, и сохранения.")));
-            var info = T("", 13, Dim, FontWeights.Medium); info.Margin = new Thickness(0, 10, 0, 20);
-            var box = new TextBox { Text = dir, Width = 330, Height = 38, FontSize = 14, Background = Brushes.Black, Foreground = White, CaretBrush = White, BorderThickness = new Thickness(0), Padding = new Thickness(10, 8, 10, 0) };
+            var info = T("", 13, Dim, FontWeights.Medium); info.Margin = new Thickness(0, 10, 0, 0);
+            var box = new TextBox { Text = dir, Width = 510, Height = 42, FontSize = 14, Foreground = White, CaretBrush = White, Style = (Style)Window.FindResource("Field") };
             Action test = () =>
             {
                 string better, why = Installer.Problem(dir, out better); long free = -1;
                 try { free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))).AvailableFreeSpace; } catch { if (why == null) why = "path"; }
                 double needGb = Installer.Need() / 1e9 + 12;
-                info.Foreground = why == null && free > needGb * 1e9 ? Dim : B("#F5B93D"); next.IsEnabled = why == null && free > Installer.Need() * 1.1;
+                info.Foreground = why == null && free > needGb * 1e9 ? Dim : Warn; next.IsEnabled = why == null && free > Installer.Need() * 1.1;
                 info.Text = why == "other" ? L("This folder holds other files. Add a folder of its own, for example ", "W tym folderze są inne pliki. Dodaj osobny folder, na przykład ", "In diesem Ordner liegen andere Dateien. Nimm einen eigenen, zum Beispiel ", "В этой папке есть другие файлы. Укажите отдельную, например ") + better
                     : why == "protected" ? L("Windows protects this folder. Pick another one.", "Windows chroni ten folder. Wybierz inny.", "Windows schützt diesen Ordner. Wähle einen anderen.", "Windows защищает эту папку. Выберите другую.")
                     : why != null ? L("Type a full folder path.", "Wpisz pełną ścieżkę folderu.", "Gib einen vollständigen Ordnerpfad ein.", "Введите полный путь к папке.")
@@ -484,26 +552,30 @@ class Wizard
                         string better; box.Text = Installer.Problem(f.SelectedPath, out better) == "other" ? better : f.SelectedPath;
                     }
             });
-            browse.Height = 38; browse.Margin = new Thickness(8, 0, 0, 0);
+            browse.Height = 42; browse.MinWidth = 126; browse.Margin = new Thickness(8, 0, 0, 0);
             var row = new StackPanel { Orientation = Orientation.Horizontal }; row.Children.Add(box); row.Children.Add(browse);
-            p.Children.Add(row); p.Children.Add(info);
-            p.Children.Add(Check(L("Shortcut on the desktop", "Skrót na pulpicie", "Verknüpfung auf dem Desktop", "Ярлык на рабочем столе"), desktop, v => desktop = v));
-            p.Children.Add(Check(L("Shortcut in the Start menu", "Skrót w menu Start", "Verknüpfung im Startmenü", "Ярлык в меню «Пуск»"), start, v => start = v));
-            test(); return p;
+            var where = new StackPanel(); where.Children.Add(row); where.Children.Add(info); p.Children.Add(Card(where, false)); var links = new StackPanel();
+            links.Children.Add(Check(L("Shortcut on the desktop", "Skrót na pulpicie", "Verknüpfung auf dem Desktop", "Ярлык на рабочем столе"), desktop, v => desktop = v));
+            links.Children.Add(Check(L("Shortcut in the Start menu", "Skrót w menu Start", "Verknüpfung im Startmenü", "Ярлык в меню «Пуск»"), start, v => start = v));
+            ((FrameworkElement)links.Children[1]).Margin = new Thickness(0); p.Children.Add(Card(links, false)); test(); return p;
         }
         if (step == 3)
         {
             var p = Title(L("Installing", "Instaluję", "Wird installiert", "Установка")); Progress(p);
+#if PODGLAD
+            Report(0.63, @"shader-replace\ffd9788ba9fec033.compute.dxil"); return p;
+#else
             job = new Installer(dir, desktop, start); Work(() => job.Run(Report), 4, 2); return p;
+#endif
         }
         {
             cancel.Visibility = Visibility.Collapsed; next.Content = L("Finish", "Zakończ", "Fertigstellen", "Готово");
             var p = Title(L("ProjectVice is installed", "ProjectVice jest zainstalowany", "ProjectVice ist installiert", "ProjectVice установлен"));
-            p.Children.Add(Body("1. " + L("Pick the folder with your game.", "Wskaż folder ze swoją grą.", "Wähle den Ordner mit deinem Spiel.", "Выберите папку с вашей игрой.")));
-            p.Children.Add(Body("2. " + L("Press Prepare shaders once. It takes 30-60 minutes; the game window closes by itself.", "Kliknij raz Przygotuj shadery. Trwa to 30-60 minut, a okno gry samo się zamknie.", "Klicke einmal auf Shader vorbereiten. Das dauert 30-60 Minuten; das Spielfenster schließt sich selbst.", "Один раз нажмите «Подготовить шейдеры». Это займёт 30-60 минут; окно игры закроется само.")));
-            p.Children.Add(Body("3. " + L("Press Play.", "Kliknij Graj.", "Klicke auf Spielen.", "Нажмите «Играть».")));
+            p.Children.Add(Step("1", L("Pick the folder with your game.", "Wskaż folder ze swoją grą.", "Wähle den Ordner mit deinem Spiel.", "Выберите папку с вашей игрой.")));
+            p.Children.Add(Step("2", L("Settings > Graphics: press Match my PC.", "Ustawienia > Grafika: kliknij Dobierz ustawienia.", "Einstellungen > Grafik: Lass die Einstellungen an deinen PC anpassen.", "Настройки > Графика: подберите настройки под свой ПК.")));
+            p.Children.Add(Step("3", L("Press Play. The first start prepares shaders and takes up to about 40 minutes.", "Kliknij Graj. Pierwszy start przygotowuje shadery i trwa do ok. 40 minut.", "Klicke auf Spielen. Der erste Start bereitet Shader vor und dauert bis zu 40 Minuten.", "Нажмите «Играть». Первый запуск готовит шейдеры и длится до 40 минут.")));
             p.Children.Add(Body(L("To remove it: Windows Settings > Apps > ProjectVice.", "Odinstalowanie: Ustawienia Windows > Aplikacje > ProjectVice.", "Zum Entfernen: Windows-Einstellungen > Apps > ProjectVice.", "Удаление: Параметры Windows > Приложения > ProjectVice.")));
-            p.Children.Add(Check(L("Open ProjectVice now", "Otwórz teraz ProjectVice", "ProjectVice jetzt öffnen", "Открыть ProjectVice сейчас"), open, v => open = v));
+            ((FrameworkElement)p.Children[p.Children.Count - 1]).Margin = new Thickness(0, 6, 0, 14); p.Children.Add(Check(L("Open ProjectVice now", "Otwórz teraz ProjectVice", "ProjectVice jetzt öffnen", "Открыть ProjectVice сейчас"), open, v => open = v));
             return p;
         }
     }
@@ -520,19 +592,23 @@ class Wizard
         {
             next.Content = L("Uninstall", "Odinstaluj", "Deinstallieren", "Удалить");
             var p = Title(L("Remove ProjectVice?", "Usunąć ProjectVice?", "ProjectVice entfernen?", "Удалить ProjectVice?"));
-            p.Children.Add(Body(from));
-            p.Children.Add(Body(L("The program, its shortcuts and the prepared shaders are removed. Your game is not touched.", "Usunięte zostaną program, skróty i przygotowane shadery. Twoja gra zostaje nietknięta.", "Das Programm, seine Verknüpfungen und die vorbereiteten Shader werden entfernt. Dein Spiel bleibt unberührt.", "Будут удалены программа, ярлыки и подготовленные шейдеры. Сама игра не затрагивается.")));
+            var what = new StackPanel(); what.Children.Add(T(from, 14, White, FontWeights.SemiBold)); var gone = Body(L("The program, its shortcuts and the prepared shaders are removed. Your game is not touched.", "Usunięte zostaną program, skróty i przygotowane shadery. Twoja gra zostaje nietknięta.", "Das Programm, seine Verknüpfungen und die vorbereiteten Shader werden entfernt. Dein Spiel bleibt unberührt.", "Будут удалены программа, ярлыки и подготовленные шейдеры. Сама игра не затрагивается.")); gone.Margin = new Thickness(0, 6, 0, 0); what.Children.Add(gone); p.Children.Add(Card(what, true));
             p.Children.Add(Check(L("Keep my saves and settings", "Zostaw moje zapisy i ustawienia", "Spielstände und Einstellungen behalten", "Оставить сохранения и настройки"), keep, v => keep = v));
             return p;
         }
         if (step == 1)
         {
             var p = Title(L("Removing", "Usuwam", "Wird entfernt", "Удаляю")); cancel.Visibility = Visibility.Collapsed; Progress(p);
+#if PODGLAD
+            Report(0.4, "shader-replace"); return p;
+#else
             bool k = keep; Work(() => new Remover(from).Run(k, Report), 2, 0); return p;
+#endif
         }
         {
             cancel.Visibility = Visibility.Collapsed; next.Content = L("Close", "Zamknij", "Schließen", "Закрыть");
             var p = Title(L("ProjectVice is removed", "ProjectVice został usunięty", "ProjectVice ist entfernt", "ProjectVice удалён"));
+            p.Children.Add(Card(T(L("The program and its shortcuts are gone. Your game was not touched.", "Program i skróty zostały usunięte. Twoja gra zostaje nietknięta.", "Das Programm und seine Verknüpfungen sind entfernt. Dein Spiel bleibt unberührt.", "Программа и ярлыки удалены. Сама игра не затронута."), 14, White, FontWeights.SemiBold), false));
             if (keep && Directory.Exists(Path.Combine(from, "data"))) p.Children.Add(Body(L("Your saves are still in ", "Twoje zapisy są nadal w ", "Deine Spielstände liegen noch in ", "Ваши сохранения остались в ") + Path.Combine(from, "data")));
             return p;
         }
@@ -542,15 +618,22 @@ class Wizard
 
     const string Xaml = @"
 <Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
-        Title='ProjectVice' Width='760' Height='500' ResizeMode='CanMinimize' WindowStyle='None' Background='#000000' Foreground='#FFFFFF' FontSize='14' FontWeight='Medium'
+        Title='ProjectVice' Width='860' Height='580' ResizeMode='CanMinimize' WindowStyle='None' Background='#0A0A0B' Foreground='#F4F4F5' FontSize='14' FontWeight='Medium'
         WindowStartupLocation='CenterScreen' UseLayoutRounding='True' SnapsToDevicePixels='True'>
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight='0' ResizeBorderThickness='0' GlassFrameThickness='0' CornerRadius='12'/></WindowChrome.WindowChrome>
   <Window.Resources>
+    <Style TargetType='ScrollBar'><Setter Property='Width' Value='8'/><Setter Property='MinWidth' Value='8'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'>
+      <Border Background='#1A1A1D' CornerRadius='4'><Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Border Background='#55555E' CornerRadius='4'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></Border>
+    </ControlTemplate></Setter.Value></Setter></Style>
+    <Style x:Key='Field' TargetType='TextBox'><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='TextBox'>
+      <Border Background='#0A0A0B' BorderBrush='#45454D' BorderThickness='1' CornerRadius='9' Padding='10,0'><ScrollViewer x:Name='PART_ContentHost' VerticalAlignment='Center'/></Border>
+    </ControlTemplate></Setter.Value></Setter></Style>
+    <LinearGradientBrush x:Key='Slab' StartPoint='0,0' EndPoint='1,1'><GradientStop Color='#E73B4D' Offset='0'/><GradientStop Color='#BB1E2F' Offset='1'/></LinearGradientBrush>
     <Style x:Key='Btn' TargetType='Button'>
-      <Setter Property='Background' Value='#262628'/><Setter Property='Foreground' Value='#FFFFFF'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Background' Value='#242428'/><Setter Property='Foreground' Value='#F4F4F5'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='Cursor' Value='Hand'/>
       <Setter Property='Height' Value='40'/><Setter Property='Padding' Value='20,0'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'>
-        <Border x:Name='b' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
+        <Border x:Name='b' Background='{TemplateBinding Background}' CornerRadius='9' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
         <ControlTemplate.Triggers>
           <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='0.85'/></Trigger>
           <Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.35'/></Trigger>
@@ -560,8 +643,8 @@ class Wizard
     <Style x:Key='Seg' TargetType='RadioButton'>
       <Setter Property='Foreground' Value='#B4B4B8'/><Setter Property='FontSize' Value='13'/><Setter Property='FontWeight' Value='SemiBold'/><Setter Property='Cursor' Value='Hand'/>
       <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RadioButton'>
-        <Border x:Name='b' Background='Transparent' CornerRadius='6' Padding='12,6'><ContentPresenter/></Border>
-        <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='#D91C2B'/><Setter Property='Foreground' Value='#FFFFFF'/></Trigger></ControlTemplate.Triggers>
+        <Border x:Name='b' Background='Transparent' CornerRadius='15' Padding='14,6'><ContentPresenter/></Border>
+        <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='b' Property='Background' Value='{StaticResource Slab}'/><Setter Property='Foreground' Value='#FFFFFF'/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style x:Key='Switch' TargetType='CheckBox'>
@@ -574,31 +657,37 @@ class Wizard
           </Grid>
           <ContentPresenter VerticalAlignment='Center'/>
         </StackPanel>
-        <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='track' Property='Background' Value='#D91C2B'/><Setter TargetName='dot' Property='Fill' Value='#FFFFFF'/><Setter TargetName='dot' Property='Margin' Value='21,0,0,0'/></Trigger></ControlTemplate.Triggers>
+        <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='track' Property='Background' Value='#E42539'/><Setter TargetName='dot' Property='Fill' Value='#FFFFFF'/><Setter TargetName='dot' Property='Margin' Value='21,0,0,0'/></Trigger></ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
   </Window.Resources>
-  <Border BorderBrush='#2B2B2B' BorderThickness='1' Background='#000000'>
+  <Border BorderBrush='#29292E' BorderThickness='1' Background='#0A0A0B'>
     <Grid>
-      <Grid.ColumnDefinitions><ColumnDefinition Width='216'/><ColumnDefinition/></Grid.ColumnDefinitions>
-      <DockPanel x:Name='Side' Background='#000000' LastChildFill='False'>
-        <StackPanel DockPanel.Dock='Top' Margin='22,30,12,26'>
-          <TextBlock FontSize='20.5' FontWeight='Black' FontStyle='Italic' FontStretch='SemiExpanded' Text='PROJECTVICE'/>
-          <Border Background='#D91C2B' CornerRadius='4' Padding='6,1,7,2' Margin='0,7,0,0' HorizontalAlignment='Left'><TextBlock FontSize='10.5' FontWeight='ExtraBold' Text='BY ZARIUSZ'/></Border>
-        </StackPanel>
-        <StackPanel x:Name='Steps' DockPanel.Dock='Top' Margin='12,0'/>
-        <TextBlock x:Name='Ver' DockPanel.Dock='Bottom' Margin='24,0,0,20' FontSize='12' Foreground='#929292'/>
-      </DockPanel>
+      <Grid.ColumnDefinitions><ColumnDefinition Width='108'/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Border x:Name='Side' Background='#121214' BorderBrush='#29292E' BorderThickness='0,0,1,0'>
+        <DockPanel LastChildFill='False'>
+          <StackPanel DockPanel.Dock='Top' Margin='0,20,0,20' HorizontalAlignment='Center'>
+            <Viewbox Width='50' Height='41'><Canvas Width='188' Height='150'><Canvas.RenderTransform><TranslateTransform X='-38' Y='-56'/></Canvas.RenderTransform>
+              <Path Fill='#F4F4F5' Data='M38,56 H92 L127,156 L110,206 H99 Z'/><Path Fill='#E42539' Data='M117,206 L169,56 H226 L213,82 H181 L174,101 H204 L191,127 H165 L158,146 H182 L152,206 Z'/></Canvas></Viewbox>
+            <TextBlock Margin='0,9,0,0' FontSize='13.5' FontWeight='ExtraBold' HorizontalAlignment='Center' Text='ProjectVice'/>
+          </StackPanel>
+          <StackPanel x:Name='Steps' DockPanel.Dock='Top' Margin='9,0'/>
+          <StackPanel DockPanel.Dock='Bottom' Margin='10,0,10,14'>
+            <Border Height='1' Background='#29292E' Margin='0,0,0,10'/><TextBlock FontSize='12' FontWeight='Bold' HorizontalAlignment='Center' Text='by zariusz'/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
       <Grid Grid.Column='1'>
-        <Grid.RowDefinitions><RowDefinition Height='32'/><RowDefinition/><RowDefinition Height='72'/></Grid.RowDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height='34'/><RowDefinition/><RowDefinition Height='88'/></Grid.RowDefinitions>
         <Border x:Name='Drag' Background='Transparent'/>
         <StackPanel Orientation='Horizontal' HorizontalAlignment='Right'><Button x:Name='Min' Style='{StaticResource Chrome}' Content='&#xE921;'/><Button x:Name='Close' Style='{StaticResource Chrome}' Content='&#xE8BB;'/></StackPanel>
-        <Border Grid.Row='1' Background='#131314' CornerRadius='10,0,0,0'><Border x:Name='Page' Margin='36,24,30,12'/></Border>
-        <Border Grid.Row='2' BorderBrush='#29292B' BorderThickness='0,1,0,0'>
-          <DockPanel Margin='36,0,18,0' LastChildFill='False'>
-            <Button x:Name='Cancel' DockPanel.Dock='Left' Style='{StaticResource Btn}' Background='Transparent' Foreground='#B4B4B8' Padding='0' VerticalAlignment='Center'/>
-            <Button x:Name='Next' DockPanel.Dock='Right' Style='{StaticResource Btn}' Background='#D91C2B' Height='44' MinWidth='130' VerticalAlignment='Center'/>
-            <Button x:Name='Back' DockPanel.Dock='Right' Style='{StaticResource Btn}' Margin='0,0,10,0' VerticalAlignment='Center'/>
+        <Border x:Name='Page' Grid.Row='1' Margin='32,10,32,0'/>
+        <Border Grid.Row='2' Margin='32,0,32,20' Background='#121214' BorderBrush='#29292E' BorderThickness='1' CornerRadius='14'>
+          <DockPanel Margin='18,0,12,0' LastChildFill='False'>
+            <Button x:Name='Cancel' DockPanel.Dock='Left' Style='{StaticResource Btn}' Background='Transparent' Foreground='#A6A6AE' Padding='0' VerticalAlignment='Center'/>
+            <Button x:Name='Next' DockPanel.Dock='Right' Style='{StaticResource Btn}' Background='{StaticResource Slab}' Height='44' MinWidth='150' FontSize='15' FontWeight='ExtraBold' VerticalAlignment='Center'/>
+            <Button x:Name='Back' DockPanel.Dock='Right' Style='{StaticResource Btn}' Height='44' Margin='0,0,10,0' VerticalAlignment='Center'/>
+            <TextBlock x:Name='Ver' DockPanel.Dock='Right' Margin='0,0,16,0' FontSize='12.5' Foreground='#72727B' VerticalAlignment='Center'/>
           </DockPanel>
         </Border>
       </Grid>
