@@ -24,8 +24,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("ProjectVice")]
 [assembly: AssemblyCompany("zariusz")]
 [assembly: AssemblyCopyright("GPL-3.0")]
-[assembly: AssemblyVersion("0.1.5.0")]
-[assembly: AssemblyFileVersion("0.1.5.0")]
+[assembly: AssemblyVersion("0.1.6.0")]
+[assembly: AssemblyFileVersion("0.1.6.0")]
 #if UNINSTALLER
 [assembly: AssemblyTitle("ProjectVice Uninstall")]
 #else
@@ -34,7 +34,7 @@ using Microsoft.Win32;
 
 static class Program
 {
-    public const string Version = "0.1.5";
+    public const string Version = "0.1.6";
     public const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectVice";
     public const string Manifest = "installed.txt";
 
@@ -328,7 +328,7 @@ class Wizard
     public Wizard(string from)
     {
         this.from = from;
-        string two = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName; lang = Langs.Contains(two) ? two : "en";
+        lang = "en"; // the others are one click away, at the top
         Window = (Window)XamlReader.Parse(Xaml);
         Window.FontFamily = Face();
         page = (Border)Window.FindName("Page"); steps = (StackPanel)Window.FindName("Steps");

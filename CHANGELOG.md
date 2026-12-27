@@ -1,5 +1,13 @@
 # Changelog
 
+## ProjectVice 0.1.6
+
+- **Radeon RX 6000 with 8 GB or less, on Windows: the memory options are on by default.** `LARP_SMART_TRIM`, `LARP_VIEW_RESIDENCY`, `LARP_SMALL_CARD_HEAPS`, `LARP_RT_SHRINK`, `LARP_VRAM_REPAIR`, `LARP_RESIDENCY_TITLE_HEAP`; any of them set to 0 in the custom variables turns it off. In Full HD on an RX 6600 the ones that save memory took 725 MB less of the card (one pair of runs, 29.9 against 27.8 frames a second). System, in the launcher, says whether they are on. Tried on that one card only.
+- **The rate comes back after the card's memory has been full** (`LARP_VRAM_REPAIR`): memory the system moved off the card is looked for when the frames show it, and brought back once there is room; before, the rate stayed down until the game was started anew. In the first two sessions of play it ran 7 times and the rate did not stay down; it is new, so tell what you see. `LARP_RESIDENCY_TITLE_HEAP` keeps the title's graphics heap (174 MB) on the card (from Vodka Continued 1.1.0, after Baphomet's work on Darner; GPL-3.0-or-later).
+- Launcher: a page no longer goes dark for a moment at every change of category. English is the language of a new installation, the launcher and the installer alike; the others are in the settings.
+- Explosions: the particle effect that could ask the card for more work than it does in one go, and so end the game with a lost device, is held to a limit. From Vodka Continued 1.1.0 (found by firewaterburn12345, fixed by samblian; GPL-3.0-or-later).
+- Off unless asked for: `LARP_FSR_FG_ASYNC=1`, FSR's generated frames on a compute queue (after Coroq). No gain in one pair of runs on an RX 6600.
+
 ## ProjectVice 0.1.5
 
 - New launcher: a start screen with the logo, quick settings and what you have done so far; the settings have their list at the side and say what each one does.

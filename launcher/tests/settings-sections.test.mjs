@@ -276,7 +276,7 @@ function resetFixture() {
   const state = {
     tab: 'Settings', settingsTab: 'graphics', search: '', changedOnly: false, t, settingsSections,
     definitions: new Map(definitions.map(d => [d.key, { ...d, launchOnly: d.key === 'resolution' }])),
-    config: { launch: { console: 'series-x', resolution: 'default' }, language: 'auto', paths: { gameDir: 'game', bindings: 'custom.ini' } },
+    config: { launch: { console: 'series-x', resolution: 'default' }, language: 'en', paths: { gameDir: 'game', bindings: 'custom.ini' } },
     boot: { defaultLaunch: { console: 'series-s', resolution: 'default' } },
     values: { frame_rate: '30', draw_scale: '85%', bvh_quality: 'high' }, pendingSettingWrites: { frame_rate: '60' },
     bindingDefaults, bindingChanged, bindingsState: { ...bindingDefaults, invertY: true, keys: defaultKeys },

@@ -47,6 +47,7 @@ use windows::core::Interface;
 use crate::ffx::{self, Header, OK, Resource};
 
 /// `FfxApiCreateContextFramegenerationFlags`.
+const ASYNC_WORKLOADS: u32 = 1 << 0;
 const MOTION_VECTORS_AT_OUTPUT: u32 = 1 << 1;
 const MOTION_VECTORS_JITTERED: u32 = 1 << 2;
 const DEPTH_INVERTED: u32 = 1 << 3;
@@ -227,6 +228,20 @@ const _: () = {
     assert!(std::mem::size_of::<Generate>() == 312);
 };
 
+/// `LARP_FSR_FG_ASYNC=1`: AMD's swap chain makes the generated frame on its own compute queue, beside
+/// the title's next frame instead of ahead of it (after Coroq's `COROQ_FSR_FG_ASYNC`, GPL-3.0-or-later).
+/// Only under AMD's swap chain: the frame recorded on the layer's list stays on the graphics queue.
+fn async_asked() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_FSR_FG_ASYNC").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("FSR frame generation: generated frames asked on a compute queue (LARP_FSR_FG_ASYNC=1)");
+        }
+        on
+    })
+}
+
 /// The context's creation flags for these inputs and pictures; a context
 /// is made again when they change.
 pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_output: bool, picture: DXGI_FORMAT) -> u32 {
@@ -236,6 +251,7 @@ pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_out
         (vectors_jittered, MOTION_VECTORS_JITTERED),
         (vectors_at_output, MOTION_VECTORS_AT_OUTPUT),
         (hdr(picture), HIGH_DYNAMIC_RANGE),
+        (async_asked() && proxy_asked(), ASYNC_WORKLOADS),
     ] {
         if on {
             flags |= flag;
@@ -821,7 +837,8 @@ impl Context {
             generation_callback: if onto { generation_callback as *const c_void } else { std::ptr::null() },
             generation_callback_context: if onto { self.handle } else { std::ptr::null_mut() },
             enabled: true,
-            allow_async: false,
+            // The context was made for it by the same two conditions ([`flags`]).
+            allow_async: onto && async_asked(),
             hudless: f.hudless.map_or(Resource::NONE, |t| ffx::resource(t, ffx::STATE_COMPUTE_READ)),
             flags: own_flags,
             only_generated: false,

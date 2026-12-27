@@ -2,7 +2,7 @@
 
 Windows x64 compatibility and translation runtime for the Xbox Series (GDK) version of the game (1.0.2.1), tuned for Radeon RX 6000 cards with 8 GB. By zariusz.
 
-Downloads, in Releases: **ProjectVice-setup.exe** (installer) | **ProjectVice-0.1.5.zip** (portable). Release notes: CHANGELOG.md.
+Downloads, in Releases: **ProjectVice-setup.exe** (installer) | **ProjectVice-0.1.6.zip** (portable). Release notes: CHANGELOG.md.
 
 **No game files or game assets are included.** You must supply your own legally owned copy. Not affiliated with the game's publisher.
 

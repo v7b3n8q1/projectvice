@@ -4917,7 +4917,12 @@ impl State {
         // D3D12 takes at most 65,535 groups a dimension; more is an invalid
         // call that can remove the device. X goes in parts where the shader
         // reads a group base; else, and for Y and Z, it is cut to the limit.
-        let ([x, y, z], clamped) = clamp_direct_dispatch([x, y, z], p.group_base.is_some());
+        let ([x, y, z], clamped) = if p.stages.first().is_some_and(|s| crate::indirect::capped(s.shader.hash.as_str())) {
+            let capped = crate::indirect::cap_direct([x, y, z]);
+            (capped, capped != [x, y, z])
+        } else {
+            clamp_direct_dispatch([x, y, z], p.group_base.is_some())
+        };
         if clamped {
             once!(
                 groups = format_args!("{:?}", asked),
@@ -7893,17 +7898,19 @@ impl State {
                     .map(|(b, o)| (Some(b), o, kind, stride))
             } else if kind == DISPATCH
                 && max != 0
-                && crate::indirect::guard_enabled()
-                && p.stages.first().is_some_and(|s| crate::indirect::guarded(s.shader.hash.as_str()))
+                && p.stages.first().is_some_and(|s| {
+                    let hash = s.shader.hash.as_str();
+                    crate::indirect::capped(hash) || crate::indirect::guard_enabled() && crate::indirect::guarded(hash)
+                })
             {
-                // Bound RT lighting records before ExecuteIndirect. Rebind the
+                // Bound RT lighting and capped records before ExecuteIndirect. Rebind the
                 // original compute root and pipeline after the clamp pass.
                 let count_arg = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
                 ran_compute = true;
                 crate::indirect::bound_guarded(list, (&args.buffer, offset), stride, max, count_arg)
                     .map(|(b, o)| {
                         static LOGGED: std::sync::Once = std::sync::Once::new();
-                        LOGGED.call_once(|| tracing::info!("RT lighting dispatch guard recorded (LARP_GUARD_RT_DISPATCH=1)"));
+                        LOGGED.call_once(|| tracing::info!("dispatch guard recorded (an explosion's sprites, or RT lighting with LARP_GUARD_RT_DISPATCH=1)"));
                         (Some(b), o, kind, stride)
                     })
             } else if kind == MESH && max != 0 && crate::indirect::mesh_guard_enabled() {

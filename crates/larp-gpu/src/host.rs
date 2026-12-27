@@ -15269,6 +15269,7 @@ impl Meter {
                  {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
                 making = crate::pipeline::making(),
             );
+            crate::vramprobe::watch(f64::from(gpu), f64::from(draws));
             crate::cardzones::report();
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
@@ -16480,6 +16481,9 @@ impl Host {
         };
         crate::hostmem::heap(pool, &heap);
         crate::residency_priority::set_heap(&self.device, &heap, crate::residency_priority::Priority::Elevated);
+        if pool == Pool::FedHeap {
+            crate::residency_priority::title_heap(&self.device, &heap);
+        }
         let buffer = self.uav_buffer_from(&heap, 0, size)?;
         note_buffer("unordered access, over a heap of its own", &buffer, size);
         Some((buffer, heap))

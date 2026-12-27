@@ -233,7 +233,7 @@ fn migration_prefers_legacy_sibling_and_persists_repairs() {
         .unwrap();
         let loaded = Config::load(root).unwrap();
         assert_eq!(loaded.paths.larp_exe, old.join("ProjectVice.exe"));
-        assert_eq!(loaded.language, "auto");
+        assert_eq!(loaded.language, "en");
         assert_eq!(loaded.launch.game_language, "auto");
         assert_eq!(loaded.launch.rt, "hardware");
         assert_eq!(loaded.launch.console, "series-x");

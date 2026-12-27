@@ -647,13 +647,14 @@ fn build_for_adapter(
         child.env("LARP_DSTORAGE_CACHE_GB", cap.to_string());
     }
 
-    // RX 9000 (RDNA 4): the memory tuning on by default
-    // (`hardware::RDNA4_MEMORY_ENV`). A value in the player's own environment
-    // is left as it is, and the custom variables below come after.
-    if crate::hardware::detect().rdna.rdna4 {
-        for (key, value) in rdna4_defaults(|key| std::env::var_os(key).is_some()) {
-            child.env(key, value);
-        }
+    // The memory tuning on by default for the card (`hardware::memory_env`).
+    // A value in the player's own environment is left as it is, and the
+    // custom variables below come after.
+    let hw = crate::hardware::detect();
+    let vram_gb = hw.vram_bytes.unwrap_or(0) as f64 / (1u64 << 30) as f64;
+    let defaults = crate::hardware::memory_env(hw.vendor_id, hw.gpu.as_deref(), vram_gb);
+    for (key, value) in memory_defaults(defaults, |key| std::env::var_os(key).is_some()) {
+        child.env(key, value);
     }
     for (key, value) in &launch.custom_env {
         child.env(key, value);
@@ -681,12 +682,13 @@ fn build_for_adapter(
     Ok(child)
 }
 
-/// The RDNA 4 memory defaults that `already_set` (the launcher's own
+/// The card's memory defaults that `already_set` (the launcher's own
 /// environment) does not set.
-pub(super) fn rdna4_defaults(
+pub(super) fn memory_defaults(
+    defaults: &[(&'static str, &'static str)],
     already_set: impl Fn(&str) -> bool,
 ) -> Vec<(&'static str, &'static str)> {
-    crate::hardware::RDNA4_MEMORY_ENV
+    defaults
         .iter()
         .copied()
         .filter(|(key, _)| !already_set(key))

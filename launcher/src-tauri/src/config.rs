@@ -329,8 +329,8 @@ impl Default for Theme {
 }
 
 pub(crate) use crate::platform::system_language;
-fn default_language() -> String {
-    "auto".into()
+pub(crate) fn default_language() -> String {
+    "en".into()
 }
 
 // Shared with the importer's validation hints.
@@ -1031,15 +1031,15 @@ mod tests {
     }
 
     #[test]
-    fn launcher_language_follows_windows_unless_explicitly_chosen() {
+    fn launcher_language_is_english_unless_chosen() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("launcher-config.json");
         for (json, expected) in [
-            ("{}", "auto"),
-            (r#"{"language":"en"}"#, "en"),
+            ("{}", "en"),
+            (r#"{"language":"auto"}"#, "auto"),
             (r#"{"language":"ar"}"#, "ar"),
             (r#"{"language":"ja"}"#, "ja"),
-            (r#"{"language":"unknown"}"#, "auto"),
+            (r#"{"language":"unknown"}"#, "en"),
         ] {
             fs::write(&path, json).unwrap();
             let config = Config::load(dir.path()).unwrap();

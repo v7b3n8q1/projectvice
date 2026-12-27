@@ -12,7 +12,7 @@ import { esc } from './ui'
 
 export const DEFAULT_PLAYER: Player = {
   id: 'one', name: 'Player', background: 'sunset', overlayColor: '', photo: 0, wallpaper: 0,
-  language: 'auto', theme: { preset: 'ember', colors: {} }, dataDir: '', profile: '', panel: {},
+  language: 'en', theme: { preset: 'ember', colors: {} }, dataDir: '', profile: '', panel: {},
 }
 
 /** Installations from before there were players: everything so far is the first one's. */

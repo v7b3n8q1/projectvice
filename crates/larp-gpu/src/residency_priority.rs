@@ -246,6 +246,19 @@ pub(crate) fn set_heap(device: &ID3D12Device, heap: &ID3D12Heap, priority: Prior
     }
 }
 
+/// `LARP_RESIDENCY_TITLE_HEAP=1`: the card's copy of the title's graphics heap (some 174 MB, `crate::shadow`) at `HIGH`,
+/// alone, whatever the other priorities do. Every frame's shaders read it; at the default priority the system moved it
+/// to the PC's memory when a nearly full card had to take a new heap, and it stayed there. From Vodka Continued 1.1.0,
+/// after Darner pull request 1180 by Baphomet (GPL-3.0-or-later).
+pub(crate) fn title_heap(device: &ID3D12Device, heap: &ID3D12Heap) {
+    if std::env::var("LARP_RESIDENCY_TITLE_HEAP").is_ok_and(|v| v.trim() == "1")
+        && let Ok(pageable) = heap.cast::<ID3D12Pageable>()
+    {
+        set_pageable(device, &pageable, Priority::Critical);
+        tracing::info!("residency priority: the title's graphics heap on the card at HIGH (LARP_RESIDENCY_TITLE_HEAP=1)");
+    }
+}
+
 fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Priority) {
     let Ok(device1) = device.cast::<ID3D12Device1>() else {
         if SUPPORTED.swap(false, Ordering::Relaxed) {

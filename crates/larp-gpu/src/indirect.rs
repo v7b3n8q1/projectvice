@@ -705,6 +705,29 @@ const GUARDED: &[&str] = &[
     "f76abe011ea678b3", // ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning
 ];
 
+/// The program whose dispatches are always held to the clamp's limits, direct
+/// and indirect: `ptfx_CS_PreRenderViewportSprite`. Explosions could ask it for
+/// more work than a card does in one go, and the device was removed (from
+/// Vodka Continued, GPL-3.0-or-later: its issue #17, fix #25 by samblian).
+const CAPPED: &str = "186de5778eb555c8";
+
+/// The most groups of one dispatch, as the clamp has it (`GROUPS` in
+/// [`SOURCE`]); one of more runs empty.
+const MOST_GROUPS: u64 = 1 << 20;
+
+pub(crate) fn capped(hash: &str) -> bool {
+    hash == CAPPED
+}
+
+/// What [`bound_guarded`] makes of one record, for a direct dispatch: at most
+/// [`PART`] groups an axis, and none at all past [`MOST_GROUPS`].
+pub(crate) fn cap_direct(groups: [u32; 3]) -> [u32; 3] {
+    let groups = groups.map(|n| n.min(PART));
+    // Three axes of 16 bits each: the product fits.
+    let all: u64 = groups.into_iter().map(u64::from).product();
+    if all > MOST_GROUPS { [0; 3] } else { groups }
+}
+
 pub(crate) fn guard_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LARP_GUARD_RT_DISPATCH").is_ok_and(|s| s.trim() == "1"))
@@ -962,6 +985,13 @@ mod guarded_tests {
 
     #[test]
     fn guarded_is_sorted_and_unique() {
+        assert!(!guarded(CAPPED) && bounded(CAPPED).is_some(), "the capped program is in no other list");
+        for kept in [[8, 4, 1], [PART, 16, 1], [0, 1, 1]] {
+            assert_eq!(cap_direct(kept), kept);
+        }
+        assert_eq!(cap_direct([PART + 1, 1, 1]), [PART, 1, 1]);
+        assert_eq!(cap_direct([PART, 17, 1]), [0; 3]);
+        assert_eq!(cap_direct([u32::MAX; 3]), [0; 3]);
         assert!(GUARDED.windows(2).all(|w| w[0] < w[1]), "GUARDED must be sorted for its binary search");
     }
 

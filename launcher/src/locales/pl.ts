@@ -2094,4 +2094,7 @@ export default {
   "How loud that sound is.": "Jak głośny jest ten dźwięk.",
   "Hidden achievement": "Ukryte osiągnięcie",
   "Keep playing to discover it.": "Graj dalej, żeby je odkryć.",
+  "Memory tuning (8 GB cards)": "Oszczędzanie pamięci (karty 8 GB)",
+  "On for this card: memory is saved, and brought back to the card when the system moved it off (LARP_VRAM_REPAIR and five more).": "Włączone dla tej karty: gra zajmuje mniej pamięci, a to, co system z niej wyrzucił, wraca na kartę (LARP_VRAM_REPAIR i pięć innych).",
+  "Partly turned off in your environment variables (one of the memory variables set to 0). Remove that to use the default for this card.": "Częściowo wyłączone w Twoich zmiennych (jedna ze zmiennych pamięci ma wartość 0). Usuń ją, żeby wrócić do ustawień dla tej karty.",
 } satisfies Record<string, string>

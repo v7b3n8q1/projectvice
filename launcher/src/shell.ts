@@ -449,18 +449,8 @@ export function selectSub(label: string): void {
   document.querySelector<HTMLElement>('[data-sub][aria-selected=true]')?.focus()
 }
 
-let shownPage = ''
-function pageIn(): void {
-  const page = state.tab + '/' + state.settingsTab + '/' + state.subTab
-  if (page === shownPage) return
-  const first = !shownPage
-  shownPage = page
-  if (first || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-  el('pane')?.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 190, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
-}
-
+// A page is swapped in one frame. Fading it in showed the black behind it at every click.
 export function positionMarks(): void {
-  pageIn()
   for (const mark of document.querySelectorAll<HTMLElement>('.slab, .ul')) {
     const selected = mark.parentElement?.querySelector<HTMLElement>('[aria-selected=true]')
     mark.style.setProperty('--x', (selected ? selected.offsetLeft : 0) + 'px')

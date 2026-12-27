@@ -62,7 +62,7 @@ impl Default for Player {
             photo: 0,
             wallpaper: 0,
             theme: Theme::default(),
-            language: "auto".into(),
+            language: crate::config::default_language(),
             data_dir: PathBuf::new(),
             profile: String::new(),
             panel: Values::new(),
@@ -469,7 +469,7 @@ mod tests {
         config.language = "pl".into();
         let (config, _) = switch(temp.path(), config, "two").unwrap();
         assert!(config.theme.colors.is_empty());
-        assert_eq!(config.language, "auto");
+        assert_eq!(config.language, "en");
         let (config, _) = switch(temp.path(), config, "one").unwrap();
         assert_eq!(config.theme.colors.get("accent").map(String::as_str), Some("#3f8cff"));
         assert_eq!(config.language, "pl");

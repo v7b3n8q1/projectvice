@@ -11,6 +11,7 @@
 //! a pass of the last other holder's.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -39,7 +40,9 @@ fn told() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_VRAM_PROBE").is_ok_and(|v| v.trim() == "1"))
 }
 
-/// Whether what lies off the card is brought back when there is room (`LARP_VRAM_REPAIR=1`).
+/// Whether what lies off the card is brought back when there is room (`LARP_VRAM_REPAIR=1`). The system moves memory
+/// off a full card and leaves it there when there is room again, so the rate stays down until the game is started
+/// anew. Looking for it costs a full card dear, so it is looked for only when the frames show it ([`watch`]).
 fn repairs() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("LARP_VRAM_REPAIR").is_ok_and(|v| v.trim() == "1"))
@@ -78,6 +81,53 @@ fn list() {
     for part in by.chunks(30).take(4) {
         let text = part.iter().map(|(k, b)| format!("{:.1} MB {}x [{k}]", b[1] as f64 / 1048576.0, b[0])).collect::<Vec<_>>();
         tracing::info!("vram list: {}", text.join("; "));
+    }
+}
+
+/// The layer's own work on the card, in milliseconds a frame, from which something it reads each frame is off the card:
+/// under 2 as a rule on an RX 6600, 7 to 17 when the rate had fallen and stayed down.
+const SLOW_MS: f64 = 5.0;
+/// Reports in a row (five seconds each) before the card is looked at.
+const SLOW_REPORTS: u32 = 2;
+/// Reports between two looks, and the most once looks find nothing.
+const REST: u32 = 12;
+const MOST_REST: u32 = 60;
+
+/// Says when to look for memory off the card, from the reports of the frames.
+struct Watch {
+    slow: u32,
+    rest: u32,
+    pause: u32,
+}
+
+impl Watch {
+    const NEW: Watch = Watch { slow: 0, rest: 0, pause: REST };
+
+    fn report(&mut self, own_ms: f64, draws: f64) -> bool {
+        self.rest = self.rest.saturating_sub(1);
+        // A menu or a load says nothing.
+        self.slow = if draws >= 1000.0 && own_ms >= SLOW_MS { self.slow + 1 } else { 0 };
+        if self.slow < SLOW_REPORTS || self.rest > 0 {
+            return false;
+        }
+        (self.slow, self.rest) = (0, self.pause);
+        true
+    }
+
+    fn looked(&mut self, brought_back: bool) {
+        self.pause = if brought_back { REST } else { (self.pause * 2).min(MOST_REST) };
+        self.rest = self.pause;
+    }
+}
+
+static WATCH: Mutex<Watch> = Mutex::new(Watch::NEW);
+static DUE: AtomicBool = AtomicBool::new(false);
+
+/// Told at every report of the frames: the layer's own work on the card and the draws, a frame.
+pub(crate) fn watch(own_ms: f64, draws: f64) {
+    if repairs() && WATCH.lock().unwrap_or_else(|e| e.into_inner()).report(own_ms, draws) {
+        tracing::info!(own_ms, "vram repair: the frames read memory that is off the card; looking for it");
+        DUE.store(true, Relaxed);
     }
 }
 
@@ -405,7 +455,8 @@ fn run() {
         // The references given up soon after the last other holder's: the memory goes with them.
         // (`LARP_VRAM_PROBE_S`: seconds between passes. Reading memory that is off the card brings it back and
         // sends other memory off: the passes of a full card tell of themselves.)
-        for _ in 0..every() {
+        // Looked at every second where only the frames say when.
+        for _ in 0..if told() || lists() { every() } else { 10 } {
             std::thread::sleep(Duration::from_millis(100));
             let gone: Vec<Known> = {
                 let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -418,9 +469,10 @@ fn run() {
             };
             drop(gone);
         }
-        // Nothing is drawn: a load, a pause.
+        // For the game's sake: only when the frames show it, and not while nothing is drawn.
         let frame = crate::frame::current();
-        if repairs() && frame == last {
+        if repairs() && !told() && !lists() && (frame == last || !DUE.swap(false, Relaxed)) {
+            last = frame;
             continue;
         }
         last = frame;
@@ -520,7 +572,8 @@ fn pass(g: &mut Gear) {
         }
     }
     if repairs() {
-        repair(off);
+        let back = repair(off);
+        WATCH.lock().unwrap_or_else(|e| e.into_inner()).looked(back);
     }
     if !told() {
         return;
@@ -561,16 +614,19 @@ fn rank(class: &str) -> usize {
 }
 
 /// Brings what lies off the card back while there is room under the system's budget.
-fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>) {
+/// Whether any came back. Only what the layer's own lists use: frame generation's queue is not one [`crate::residency::bring_back`] waits for.
+fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>) -> bool {
     /// Less than this off the card is not worth the pause.
     const WORTH: u64 = 24 << 20;
     /// Left free under the budget.
     const SPARE: u64 = 96 << 20;
+    off.retain(|o| !["FrameGen", "Sharpen", "Diagnostics"].iter().any(|k| o.1.starts_with(k)));
     let all: u64 = off.iter().map(|o| o.0).sum();
+    let Some([budget, used, _, shared]) = crate::host::host().and_then(|h| h.video_memory()) else { return false };
     if all < WORTH {
-        return;
+        tracing::info!(off_card_mb = all >> 20, used_mb = used >> 20, budget_mb = budget >> 20, "vram repair: too little of ours is off the card to be the cause");
+        return false;
     }
-    let Some([budget, used, _, shared]) = crate::host::host().and_then(|h| h.video_memory()) else { return };
     let mut room = budget.saturating_sub(used).saturating_sub(SPARE);
     off.sort_by_key(|o| rank(&o.1));
     let mut back = Vec::new();
@@ -595,6 +651,7 @@ fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>) {
         shared_mb = shared >> 20,
         "vram repair: {by:?}"
     );
+    took.is_some()
 }
 
 pub(crate) fn lines() -> bool {
@@ -635,4 +692,38 @@ pub(crate) fn start_line() {
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_looks_when_the_frames_stay_slow_and_not_too_often() {
+        let mut w = Watch::NEW;
+        // The user's play of 2026-12-27: fine, then down for good.
+        assert!(![0.4, 0.8, 2.1, 1.1, 0.4, 1.5, 2.4].iter().any(|ms| w.report(*ms, 5000.0)));
+        assert!(!w.report(7.2, 5000.0) && w.report(9.0, 5000.0));
+        // Nothing found: half as often, down to every five minutes.
+        w.looked(false);
+        let next = |w: &mut Watch| (1..200).find(|_| w.report(9.0, 5000.0)).unwrap();
+        assert_eq!(next(&mut w), 24);
+        w.looked(false);
+        w.looked(false);
+        assert_eq!(next(&mut w), 60);
+        w.looked(true);
+        assert_eq!(next(&mut w), 12);
+    }
+
+    #[test]
+    fn a_single_slow_moment_or_a_menu_is_no_reason() {
+        let mut w = Watch::NEW;
+        assert!((0..20).all(|k| !w.report(if k % 2 == 0 { 12.0 } else { 1.0 }, 5000.0)));
+        assert!((0..20).all(|_| !w.report(12.0, 90.0)));
+    }
+
+    #[test]
+    fn what_every_frame_reads_comes_back_first() {
+        assert!(rank("FedHeap heap") < rank("Copies") && rank("Copies") < rank("Streamed heap"));
+    }
 }

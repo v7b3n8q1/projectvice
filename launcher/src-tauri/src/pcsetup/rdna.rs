@@ -50,8 +50,8 @@ pub(crate) fn check_gpu(facts: &Facts) -> Check {
     }
 }
 
-/// The game's memory tuning on an RX 9000 (RDNA 4) card
-/// (`hardware::RDNA4_MEMORY_ENV`): on by default there, unless the player
+/// The memory tuning on by default for the card
+/// (`hardware::memory_env`), unless the player
 /// set one of its variables off (custom environment variables first, then
 /// the launcher's own environment). Other AMD cards: off, said as info.
 pub(crate) fn check_memory_tuning(
@@ -60,7 +60,7 @@ pub(crate) fn check_memory_tuning(
 ) -> Option<Check> {
     memory_tuning(
         facts.vendor,
-        crate::hardware::is_rdna4(Some(facts.vendor), Some(&facts.gpu)),
+        crate::hardware::memory_env(Some(facts.vendor), Some(&facts.gpu), facts.vram_gb),
         |key| {
             custom_env
                 .iter()
@@ -71,12 +71,28 @@ pub(crate) fn check_memory_tuning(
     )
 }
 
-fn memory_tuning(vendor: u32, rdna4: bool, set: impl Fn(&str) -> Option<String>) -> Option<Check> {
-    let title = "Memory tuning (RX 9000)";
+fn memory_tuning(
+    vendor: u32,
+    defaults: &[(&str, &str)],
+    set: impl Fn(&str) -> Option<String>,
+) -> Option<Check> {
     if vendor != 0x1002 {
         return None;
     }
-    if !rdna4 {
+    let on = |v: &str| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true");
+    let off = defaults
+        .iter()
+        .any(|(key, _)| set(key).is_some_and(|v| !on(&v)));
+    if defaults == crate::hardware::SMALL_RDNA2_MEMORY_ENV {
+        let (status, text) = if off {
+            (Status::Info, "Partly turned off in your environment variables (one of the memory variables set to 0). Remove that to use the default for this card.")
+        } else {
+            (Status::Ok, "On for this card: memory is saved, and brought back to the card when the system moved it off (LARP_VRAM_REPAIR and five more).")
+        };
+        return Some(Check::new("memtuning", "Memory tuning (8 GB cards)", status, text));
+    }
+    let title = "Memory tuning (RX 9000)";
+    if defaults.is_empty() {
         return Some(Check::new(
             "memtuning",
             title,
@@ -84,10 +100,6 @@ fn memory_tuning(vendor: u32, rdna4: bool, set: impl Fn(&str) -> Option<String>)
             "Off: it is on by default for RX 9000 (RDNA 4) cards only. To try it, add LARP_SMART_TRIM=1 and LARP_VIEW_RESIDENCY=1 to the custom environment variables.",
         ));
     }
-    let on = |v: &str| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true");
-    let off = crate::hardware::RDNA4_MEMORY_ENV
-        .iter()
-        .any(|(key, _)| set(key).is_some_and(|v| !on(&v)));
     Some(if !off {
         Check::new(
             "memtuning",
@@ -559,14 +571,19 @@ mod tests {
 
     #[test]
     fn memory_tuning_is_on_for_rdna4_unless_set_off() {
-        assert!(memory_tuning(0x10de, false, |_| None).is_none());
-        let other = memory_tuning(0x1002, false, |_| None).unwrap();
+        use crate::hardware::{RDNA4_MEMORY_ENV as RDNA4, SMALL_RDNA2_MEMORY_ENV as SMALL};
+        assert!(memory_tuning(0x10de, &[], |_| None).is_none());
+        let small = memory_tuning(0x1002, SMALL, |_| None).unwrap();
+        assert_eq!((small.id, small.status), ("memtuning", Status::Ok));
+        let small = memory_tuning(0x1002, SMALL, |k| (k == "LARP_RT_SHRINK").then(|| "0".into()));
+        assert_eq!(small.unwrap().status, Status::Info);
+        let other = memory_tuning(0x1002, &[], |_| None).unwrap();
         assert_eq!(other.status, Status::Info);
-        let on = memory_tuning(0x1002, true, |_| None).unwrap();
+        let on = memory_tuning(0x1002, RDNA4, |_| None).unwrap();
         assert_eq!((on.id, on.status), ("memtuning", Status::Ok));
-        let on = memory_tuning(0x1002, true, |_| Some("1".into())).unwrap();
+        let on = memory_tuning(0x1002, RDNA4, |_| Some("1".into())).unwrap();
         assert_eq!(on.status, Status::Ok);
-        let off = memory_tuning(0x1002, true, |k| {
+        let off = memory_tuning(0x1002, RDNA4, |k| {
             (k == "LARP_VIEW_RESIDENCY").then(|| "0".into())
         })
         .unwrap();

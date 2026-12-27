@@ -158,6 +158,52 @@ pub fn cpu() -> Cpu {
 pub const RDNA4_MEMORY_ENV: &[(&str, &str)] =
     &[("LARP_SMART_TRIM", "1"), ("LARP_VIEW_RESIDENCY", "1")];
 
+/// The same on a Radeon RX 6000 with 8 GB or less on Windows, with what saves such a card's memory (small heaps,
+/// ray tracing structures compacted as the game runs) and what brings back memory the system moved off it. Tried on
+/// an RX 6600: 725 MB less of the card in Full HD, and the rate came back after it had filled. The player's value wins.
+pub const SMALL_RDNA2_MEMORY_ENV: &[(&str, &str)] = &[
+    ("LARP_SMART_TRIM", "1"),
+    ("LARP_VIEW_RESIDENCY", "1"),
+    ("LARP_SMALL_CARD_HEAPS", "1"),
+    ("LARP_RT_SHRINK", "1"),
+    ("LARP_VRAM_REPAIR", "1"),
+    ("LARP_RESIDENCY_TITLE_HEAP", "1"),
+];
+
+/// The memory variables on by default for a card.
+pub fn memory_env(
+    vendor_id: Option<u32>,
+    gpu: Option<&str>,
+    vram_gb: f64,
+) -> &'static [(&'static str, &'static str)] {
+    if is_rdna4(vendor_id, gpu) {
+        RDNA4_MEMORY_ENV
+    } else if cfg!(windows)
+        && vendor_id == Some(0x1002)
+        && architecture(gpu) == "rdna2"
+        && vram_gb > 0.0
+        && vram_gb < 8.5
+    {
+        SMALL_RDNA2_MEMORY_ENV
+    } else {
+        &[]
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn memory_defaults_by_card() {
+    let amd = Some(0x1002);
+    let of = |gpu, gb| memory_env(amd, Some(gpu), gb);
+    assert_eq!(of("AMD Radeon RX 6600", 7.98), SMALL_RDNA2_MEMORY_ENV);
+    assert_eq!(of("AMD Radeon RX 6600 XT", 8.0), SMALL_RDNA2_MEMORY_ENV);
+    assert_eq!(of("AMD Radeon RX 9060 XT", 8.0), RDNA4_MEMORY_ENV);
+    assert!(of("AMD Radeon RX 6700 XT", 12.0).is_empty());
+    assert!(of("AMD Radeon RX 7600", 8.0).is_empty());
+    assert!(of("AMD Radeon RX 6600", 0.0).is_empty());
+    assert!(memory_env(Some(0x10de), Some("NVIDIA GeForce RTX 3060 Ti"), 8.0).is_empty());
+}
+
 /// Whether the adapter is an AMD RDNA 4 card: AMD's vendor ID and a name of
 /// the RX 9000 series ("Radeon RX 9070 XT", "RX 9060 XT") or of the
 /// workstation R9000 series ("Radeon AI PRO R9700").
