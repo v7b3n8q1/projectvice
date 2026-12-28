@@ -1220,6 +1220,9 @@ pub fn prepare_shaders(
         if report.amd_skipped > 0 {
             println!("PIPELINE_SKIPPED amd-excluded {}", report.amd_skipped);
         }
+        if report.failed > 0 {
+            println!("the card refused {} of {} recorded pipelines; the game runs without them", report.failed, report.attempted);
+        }
         if let Some(reason) = report.unavailable() {
             println!("PIPELINE_UNAVAILABLE {reason}");
         } else {

@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "larp-core"
-version = "0.1.6"
+version = "0.1.7-beta"
 dependencies = [
  "anyhow",
  "thiserror 2.0.21",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "larp-launcher"
-version = "0.1.6"
+version = "0.1.7-beta"
 dependencies = [
  "anyhow",
  "larp-core",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "larp-pe"
-version = "0.1.6"
+version = "0.1.7-beta"
 dependencies = [
  "object",
  "thiserror 2.0.21",

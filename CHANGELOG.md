@@ -1,5 +1,16 @@
 # Changelog
 
+## ProjectVice 0.1.7 beta
+
+A test release: played once, for 35 minutes, on an RX 6600. Known: after the card's memory has been well over full (a cutscene, in that session) the rate can still fall to about 15 and stay there; `LARP_VRAM_REPAIR` ran 14 times and did not bring it back. Starting the game anew does. The two switches named last were on in that session, so whether they had a part in it is not known; they are off here.
+
+
+- **Faults of the game's own code that ended it are answered, and it goes on** (build 1.0.2.1): a script or a mission that lost its object, a list that is not there, a search that finds no model or no type, a child object that is gone, a start in which a frame pool is asked too early. In a mission the game goes on, but whether that mission can still be finished is not known. Each has a switch, 0 turns it off: `LARP_SCRIPT_GUARD`, `LARP_SCRIPT_NULL`, `LARP_PARACHUTE_GUARD`, `LARP_KIND_LOOKUP_GUARD`, `LARP_POOL_WAIT`, `LARP_CHILD_GUARD`. From Suspect 3.0.1 (DKSus17), which has them from VODKA, Darner (trustno1-coder), Clancy (ka1qux) and Polka (tomk134); each file says whose it is; GPL-3.0-or-later.
+- Launcher: when its folder is moved or renamed, the saves, the cache and the players follow it. Before, the game started anew in the old place and the saves seemed gone.
+- Prepare Shaders no longer ends with "pipelines not prepared (failed-pipelines)" for the few hundred that a Radeon RX 6000 card always refuses: it says that it finished.
+- Off unless asked for, not proven faster yet, for Radeon cards: `LARP_DOF_LIGHT=1` draws the depth of field with VODKA 0.8.1's program, which passes over the pixels it does not blur (most of the picture in play, all of it with the effect off).
+- Off unless asked for, not proven yet: `LARP_CARD_RESERVE=1` asks Windows to leave the game about half of the card's memory when other programs want it. From Suspect 3.0.1, after pull request 740 of larp-more-better; GPL-3.0-or-later.
+
 ## ProjectVice 0.1.6
 
 - **Radeon RX 6000 with 8 GB or less, on Windows: the memory options are on by default.** `LARP_SMART_TRIM`, `LARP_VIEW_RESIDENCY`, `LARP_SMALL_CARD_HEAPS`, `LARP_RT_SHRINK`, `LARP_VRAM_REPAIR`, `LARP_RESIDENCY_TITLE_HEAP`; any of them set to 0 in the custom variables turns it off. In Full HD on an RX 6600 the ones that save memory took 725 MB less of the card (one pair of runs, 29.9 against 27.8 frames a second). System, in the launcher, says whether they are on. Tried on that one card only.

@@ -94,6 +94,8 @@ pub(crate) fn class(pool: Pool) -> Class {
     }
 }
 
+pub(crate) mod reserve;
+
 /// The budget the launch asked for, in bytes; 0: the system's.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 
@@ -105,6 +107,11 @@ pub fn ask(budget: Option<u64>) {
     if let Some(b) = budget {
         tracing::info!("card memory: budget {} MB (--card-budget); the lower of it and the system's holds", b >> 20);
     }
+}
+
+/// The launch's own budget, in bytes; 0: none.
+pub(crate) fn asked_budget() -> u64 {
+    ASKED.load(Relaxed)
 }
 
 /// The card's memory as the layer goes by it, in bytes.

@@ -28,11 +28,16 @@ mod detour;
 pub mod ps5_rumble;
 pub mod vehicle_notch;
 mod hooks;
+mod kind_lookup;
+mod parachute_guard;
+mod pool_wait;
 pub mod prepare;
 mod after;
 mod relocate;
 mod replay;
 pub mod resolve;
+mod script_guard;
+mod script_null;
 mod stacks;
 mod threads;
 mod thunks;
@@ -45,6 +50,11 @@ pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
 };
 pub use after::call_after;
+pub use kind_lookup::kind_lookup_guard_unless_off;
+pub use parachute_guard::parachute_guard_unless_off;
+pub use pool_wait::pool_wait_unless_off;
+pub use script_guard::script_guard_unless_off;
+pub use script_null::script_null_unless_off;
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};

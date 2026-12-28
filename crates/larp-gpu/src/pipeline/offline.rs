@@ -152,7 +152,8 @@ impl ReplayReport {
             Some("missing-containers")
         } else if self.sampler_skipped > 0 {
             Some("process-specific-samplers")
-        } else if self.failed > 0 {
+        } else if self.failed * 20 > self.attempted || (self.failed > 0 && self.reusable == 0) {
+            // A few are refused on every card (some 370 on a Radeon RX 6600), however often it is run.
             Some("failed-pipelines")
         } else if self.reusable == 0 {
             Some("no-eligible-pipelines")
@@ -522,6 +523,10 @@ mod tests {
         assert_eq!(partial.unavailable(), Some("process-specific-samplers"));
         let refused = ReplayReport { sampler_skipped: 0, failed: 1, ..partial };
         assert_eq!(refused.unavailable(), Some("failed-pipelines"));
+        let usual = ReplayReport { attempted: 26_000, reusable: 25_600, failed: 370, ..ReplayReport::default() };
+        assert_eq!(usual.unavailable(), None, "the few a card refuses do not undo the rest");
+        let none = ReplayReport { attempted: 100, failed: 1, ..ReplayReport::default() };
+        assert_eq!(none.unavailable(), Some("failed-pipelines"));
         let eligible = ReplayReport {
             sampler_skipped: 0,
             ..partial

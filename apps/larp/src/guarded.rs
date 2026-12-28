@@ -9,15 +9,21 @@
 //!
 //! They are built in because the launcher keeps the `shader-replace` folder as VODKA's latest release has it. On
 //! another card, or with `LARP_GUARDED_SHADERS=0`, the folder's are used (`larp_gpu::shader_replace`).
+//!
+//! One more is VODKA 0.8.1's depth of field composite, used with `LARP_DOF_LIGHT=1`.
 
 use larp_hle::modules::d3d12x::shader_replace;
 
-// GUARDED: (`<hash>.<stage>`, the container, its `.views`), made by build.rs.
+// GUARDED and LIGHT: (`<hash>.<stage>`, the container, its `.views`), made by build.rs.
 include!(concat!(env!("OUT_DIR"), "/guarded.rs"));
+
+fn all() -> Vec<(&'static str, &'static [u8], &'static str)> {
+    GUARDED.iter().copied().chain([LIGHT]).collect()
+}
 
 /// Opens the replacement shaders: these, and the folder's.
 pub fn open() -> anyhow::Result<()> {
-    shader_replace::built_in(GUARDED);
+    shader_replace::built_in(&all());
     shader_replace::open().map_err(anyhow::Error::msg)
 }
 
@@ -28,7 +34,7 @@ mod tests {
     #[test]
     fn every_built_in_replacement_is_usable() {
         assert_eq!(GUARDED.len(), 13);
-        assert_eq!(shader_replace::built_in(GUARDED), GUARDED.len());
+        assert_eq!(shader_replace::built_in(&all()), GUARDED.len() + 1);
     }
 
     /// What only a committed triangle has (`CommittedRayT` is the ray's end without one).

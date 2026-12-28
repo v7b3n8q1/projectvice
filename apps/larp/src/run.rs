@@ -248,6 +248,16 @@ pub fn run(
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     larp_loader::report_crashes();
+    // Faults of the title's own code (build 1.0.2.1 alone), each with a switch of its own.
+    larp_loader::parachute_guard_unless_off(&hash, image.base());
+    larp_loader::script_guard_unless_off(&hash, image.base());
+    larp_loader::script_null_unless_off(&hash, image.base());
+    larp_loader::pool_wait_unless_off(&hash, image.base());
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe {
+        larp_loader::kind_lookup_guard_unless_off(&hash, image.base());
+        larp_hle::crashguard::install(&hash, image.base());
+    }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::modules::kernel::save_pipelines_on_console_close();

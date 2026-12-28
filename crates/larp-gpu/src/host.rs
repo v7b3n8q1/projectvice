@@ -15696,6 +15696,7 @@ impl Host {
                 !no_tearing && !oversized && asked.is_ok() && tearing.as_bool(),
                 Ordering::Relaxed,
             );
+            self.reserve_video_memory();
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -16100,7 +16101,7 @@ impl Host {
     /// Both of the system's memory groups for this process, in bytes: for
     /// the card's own memory and then for the PC's memory shared with the
     /// card, the budget, the use, what could still be reserved and what
-    /// is reserved (the layer reserves none).
+    /// is reserved ([`Self::reserve_video_memory`]).
     pub(crate) fn video_memory_groups(&self) -> Option<[[u64; 4]; 2]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
@@ -16118,6 +16119,28 @@ impl Host {
             [m.Budget, m.CurrentUsage, m.AvailableForReservation, m.CurrentReservation]
         };
         Some([all(&own), all(&shared)])
+    }
+
+    /// Names the part of the card's memory the game cannot do without, once (`LARP_CARD_RESERVE`,
+    /// [`crate::cardmem::reserve`]).
+    pub(crate) fn reserve_video_memory(&self) {
+        static ASKED: std::sync::Once = std::sync::Once::new();
+        ASKED.call_once(|| {
+            self.reserve(crate::cardmem::reserve::parse(std::env::var_os("LARP_CARD_RESERVE").as_deref()));
+        });
+    }
+
+    /// As [`Self::reserve_video_memory`], for `ask`; the bytes Windows took.
+    pub(crate) fn reserve(&self, ask: crate::cardmem::reserve::Ask) -> u64 {
+        use crate::cardmem::reserve;
+        let (Some(adapter), Some([[_, _, offered, _], _])) = (self.adapter.as_ref(), self.video_memory_groups()) else {
+            return 0;
+        };
+        let bytes = reserve::amount(ask, self.adapter_memory(), offered, crate::cardmem::asked_budget());
+        reserve::ask_for(bytes, |b| {
+            // SAFETY: a plain call on the live adapter; it reads and keeps no memory of ours.
+            unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, b) }
+        })
     }
 
     /// Logs [`Self::video_memory_groups`], with `when` it is said.

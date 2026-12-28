@@ -14,6 +14,7 @@
 pub mod achievements;
 pub mod firstperson;
 mod host;
+pub mod crashguard;
 pub mod joinwake;
 pub mod modules;
 pub mod mouselook;

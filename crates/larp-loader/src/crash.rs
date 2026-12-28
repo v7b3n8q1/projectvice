@@ -33,6 +33,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
 /// Frames listed per report.
 pub(crate) const MAX_FRAMES: usize = 40;
 
@@ -386,7 +387,20 @@ unsafe fn sse4a(code: *const u8, xmm: &mut [M128A; 16]) -> Option<usize> {
     Some(len)
 }
 
+/// A switch that is on unless it says `0`, `off`, `false` or `no`.
+pub(crate) fn default_on(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|off| v.trim().eq_ignore_ascii_case(off)))
+}
+
 pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
+    if info.is_null() {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    // SAFETY: the system passes a valid EXCEPTION_POINTERS structure.
+    let pointers = unsafe { &*info };
+    if pointers.ExceptionRecord.is_null() || pointers.ContextRecord.is_null() {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     // an instruction of the console's CPU this one lacks: emulated, the title goes on
     // SAFETY: the system passes valid exception pointers.
     if unsafe { (*(*info).ExceptionRecord).ExceptionCode } == EXCEPTION_ILLEGAL_INSTRUCTION {
@@ -395,6 +409,18 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
         if r != 0 {
             return r;
         }
+    }
+    // Faults of the title's own code that end the game where it could go on: answered, each at its one place.
+    // SAFETY: non-null, checked above; the context is the faulting thread's.
+    let answered = unsafe {
+        let (fault, context) = (&*pointers.ExceptionRecord, &mut *pointers.ContextRecord);
+        crate::parachute_guard::recover(fault, context)
+            || crate::script_guard::recover(fault, context)
+            || crate::script_null::recover(fault, context)
+            || crate::pool_wait::recover(fault, context)
+    };
+    if answered {
+        return EXCEPTION_CONTINUE_EXECUTION;
     }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
@@ -541,6 +567,9 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     ));
     for (i, pc) in unwind(*context).into_iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
+    }
+    if let Some(done) = crate::script_guard::counts().filter(crate::script_guard::Counts::any) {
+        line(format!("  {done}"));
     }
     // A breakpoint is a title assertion. One of them fires on a pointer
     // read from the thread's static block (the texture-request job's lists

@@ -499,7 +499,9 @@ impl Config {
                 let beside = env::current_exe()
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
-                let mut dirty = crate::platform::migrate_core(&mut config.paths, beside.as_deref());
+                // First: a missing engine is where the folder was before it was moved.
+                let mut dirty = follow_moved_folder(&mut config, base);
+                dirty |= crate::platform::migrate_core(&mut config.paths, beside.as_deref());
                 let workers = config.launch.subrender_workers;
                 if workers != 0 && !(5..=8).contains(&workers) {
                     config.launch.subrender_workers = workers.clamp(5, 8);
@@ -840,6 +842,49 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A portable folder that was moved or renamed: the paths into it are kept whole, so they still name the old place, and
+/// the game would start anew there with no saves. Each that is found in the folder the launcher runs from follows it.
+/// A copy, whose original still has its engine, is left alone.
+fn follow_moved_folder(config: &mut Config, base: &Path) -> bool {
+    let Some(old) = config.paths.larp_exe.parent().map(Path::to_owned) else {
+        return false;
+    };
+    if old.as_os_str().is_empty()
+        || old == base
+        || config.paths.larp_exe.is_file()
+        || !base.join("ProjectVice.exe").is_file()
+    {
+        return false;
+    }
+    let mut moved = false;
+    let mut follow = |path: &mut PathBuf| {
+        if let Ok(rest) = path.strip_prefix(&old)
+            && !rest.as_os_str().is_empty()
+        {
+            let here = base.join(rest);
+            if here.exists() {
+                *path = here;
+                moved = true;
+            }
+        }
+    };
+    let paths = &mut config.paths;
+    for path in [
+        &mut paths.data_dir,
+        &mut paths.cache_dir,
+        &mut paths.bindings,
+        &mut paths.shader_replace,
+        &mut paths.mods_dir,
+        &mut paths.larp_exe,
+    ] {
+        follow(path);
+    }
+    for player in &mut config.players {
+        follow(&mut player.data_dir);
+    }
+    moved
+}
+
 #[cfg(any(windows, test))]
 pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     migrate_core_for_build(paths, beside, env!("VODKA_BUILD_ID"))
@@ -881,6 +926,47 @@ fn migrate_core_for_build(paths: &mut Paths, beside: Option<&Path>, build: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_folder_keeps_its_saves_and_a_copy_keeps_to_itself() {
+        let temp = tempfile::tempdir().unwrap();
+        let (old, new) = (temp.path().join("old"), temp.path().join("new name"));
+        for dir in ["data", "data-two", "cache"] {
+            fs::create_dir_all(new.join(dir)).unwrap();
+        }
+        fs::write(new.join("ProjectVice.exe"), b"MZ").unwrap();
+        let elsewhere = temp.path().join("game");
+        let before = || {
+            let mut config = Config::default();
+            config.paths.larp_exe = old.join("ProjectVice.exe");
+            config.paths.data_dir = old.join("data");
+            config.paths.cache_dir = old.join("cache");
+            config.paths.mods_dir = old.join("gone");
+            config.paths.game_dir = elsewhere.clone();
+            config.players = vec![crate::players::Player { data_dir: old.join("data-two"), ..Default::default() }];
+            config
+        };
+        let mut config = before();
+        assert!(follow_moved_folder(&mut config, &new));
+        assert_eq!(config.paths.data_dir, new.join("data"));
+        assert_eq!(config.paths.cache_dir, new.join("cache"));
+        assert_eq!(config.paths.larp_exe, new.join("ProjectVice.exe"));
+        assert_eq!(config.players[0].data_dir, new.join("data-two"));
+        // Not in the new folder, or never in the old one: as they were.
+        assert_eq!(config.paths.mods_dir, old.join("gone"));
+        assert_eq!(config.paths.game_dir, elsewhere);
+        assert!(!follow_moved_folder(&mut config, &new));
+        // The old folder is still there with its engine: this one is a copy.
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("ProjectVice.exe"), b"MZ").unwrap();
+        let mut copy = before();
+        assert!(!follow_moved_folder(&mut copy, &new));
+        assert_eq!(copy.paths.data_dir, old.join("data"));
+        // An installation whose settings lie apart from its programs.
+        let mut apart = before();
+        fs::remove_file(old.join("ProjectVice.exe")).unwrap();
+        assert!(!follow_moved_folder(&mut apart, &elsewhere));
+    }
 
     #[test]
     fn auto_runtimes_defaults_on_and_round_trips_without_forking_default() {

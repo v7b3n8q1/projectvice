@@ -217,7 +217,25 @@ fn face_rig_supported(amd: bool, wine: bool, wave: u32, null: u32, heap_view: u3
     amd && wine && wave == 64 && null == 999_999 && heap_view == 606_783
 }
 
+/// `PS_CompositeIndirectDrawBlend`, the depth of field put over the picture: VODKA 0.8.1's, which works out nothing for
+/// a pixel whose blur is none, where the title's own reads its textures and blends with weight 0. It names the null
+/// slot and the shared constant-buffer view by number, so it is used where the view heap is laid out so.
+const DOF_LIGHT: ReplacementKey = (ReplacementHash(0x456f_02b5_2910_aabc), "pixel");
+
+fn dof_light_supported(asked: Option<&str>, amd: bool, null: u32, heap_view: u32) -> bool {
+    asked.is_some_and(|v| v.trim() == "1") && amd && null == 999_999 && heap_view == 606_783
+}
+
 fn active_key(key: ReplacementKey) -> bool {
+    if key == DOF_LIGHT {
+        static ASKED: OnceLock<Option<String>> = OnceLock::new();
+        return dof_light_supported(
+            ASKED.get_or_init(|| std::env::var("LARP_DOF_LIGHT").ok()).as_deref(),
+            larp_shader::emit::host_is_amd(),
+            larp_shader::emit::view_heap_limit(),
+            larp_shader::emit::heap_view_slot(),
+        );
+    }
     if key == FACE_RIG {
         return face_rig_supported(
             larp_shader::emit::host_is_amd(),
@@ -250,7 +268,10 @@ pub fn built_in(brought: &[(&str, &[u8], &str)]) -> usize {
             for (name, bytes, declared) in brought {
                 let name = format!("{name}.dxil");
                 let loaded = load_bytes(&name, Path::new("(built in)").join(&name), bytes.to_vec()).and_then(|(key, mut file)| {
-                    (file.views, file.heap) = parse_views(declared)?;
+                    // None for a program that traces no rays.
+                    if !declared.is_empty() {
+                        (file.views, file.heap) = parse_views(declared)?;
+                    }
                     Ok((key, file))
                 });
                 match loaded {
@@ -1049,7 +1070,7 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::{FACE_RIG, File, ReplacementHash, active_key, face_rig_supported, identity_of, key, preferred, retired};
+    use super::{FACE_RIG, File, ReplacementHash, active_key, dof_light_supported, face_rig_supported, identity_of, key, preferred, retired};
     use std::collections::HashMap;
     use std::path::PathBuf;
 
@@ -1124,5 +1145,15 @@ mod tests {
         for invalid in ["0000CAED66EEA3B1", "0000caed66eea3", "0000caed66eea3bZ"] {
             assert!(ReplacementHash::parse(invalid).is_none());
         }
+    }
+
+    #[test]
+    fn the_light_depth_of_field_is_for_radeons_that_ask_with_this_layout() {
+        assert!(dof_light_supported(Some("1"), true, 999_999, 606_783));
+        assert!(!dof_light_supported(None, true, 999_999, 606_783));
+        assert!(!dof_light_supported(Some("0"), true, 999_999, 606_783));
+        assert!(!dof_light_supported(Some("1"), false, 999_999, 606_783));
+        assert!(!dof_light_supported(Some("1"), true, 999_998, 606_783));
+        assert!(!dof_light_supported(Some("1"), true, 999_999, 606_784));
     }
 }

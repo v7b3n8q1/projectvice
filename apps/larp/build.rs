@@ -136,7 +136,11 @@ const GUARDED: [&str; 13] = [
     "f22a76fcb967ee59",
 ];
 
-/// Compiles [`GUARDED`] into `OUT_DIR`, several at a time, and writes the table that includes them.
+/// VODKA 0.8.1's replacement built in as it is, for Radeon cards (`LARP_DOF_LIGHT`, `larp_gpu::shader_replace`):
+/// the depth of field's composite, which leaves out the pixels it would not change.
+const LIGHT: &str = "456f02b52910aabc.pixel";
+
+/// Compiles [`GUARDED`] and [`LIGHT`] into `OUT_DIR`, several at a time, and writes the table that includes them.
 fn guarded() {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
     let sources = PathBuf::from(manifest).join("..").join("..").join("shaders").join("replace");
@@ -161,6 +165,12 @@ fn guarded() {
             });
         }
     });
+    let (from, light) = (sources.join("..").join("vodka-0.8.1").join(format!("{LIGHT}.hlsl")), out.join(format!("{LIGHT}.dxil")));
+    if !modified(&light).is_some_and(|made| Some(made) >= modified(&from))
+        && let Err(e) = compile(&dxc, &from, &light, profile(LIGHT).expect("a stage dxc knows"))
+    {
+        failed.lock().unwrap().push(e);
+    }
     let failed = failed.into_inner().unwrap();
     assert!(failed.is_empty(), "built-in replacement shaders:\n{}", failed.join("\n"));
     let mut table = String::from("const GUARDED: &[(&str, &[u8], &str)] = &[\n");
@@ -170,6 +180,7 @@ fn guarded() {
         table += &format!("    (\"{hash}.compute\", include_bytes!({dxil:?}), include_str!({views:?})),\n");
     }
     table += "];\n";
+    table += &format!("const LIGHT: (&str, &[u8], &str) = (\"{LIGHT}\", include_bytes!({light:?}), \"\");\n");
     std::fs::write(out.join("guarded.rs"), table).expect("write guarded.rs");
 }
 
