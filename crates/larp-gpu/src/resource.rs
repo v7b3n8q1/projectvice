@@ -387,6 +387,8 @@ pub(crate) struct Twin {
     /// not drawn over from a twin nothing wrote. A refused making is kept.
     /// `LARP_LAZY_DEPTH_PLANES=0` makes it with the twin, as before.
     plane: OnceLock<Option<Arc<HostTexture>>>,
+    /// `colour` has card memory only while the title writes through it.
+    pages: Option<Arc<crate::twinpages::Pages>>,
     /// The depth plane twin's description, for a depth texture with a
     /// stencil plane, before the plane is made.
     plane_desc: Option<ResourceDesc>,
@@ -404,6 +406,11 @@ impl Twin {
     /// (stencil copies alone cannot prove the depth plane is in sync).
     pub(crate) fn has_plane(&self) -> bool {
         self.plane_desc.is_some()
+    }
+
+    /// The colour texture's shared pages, where it has no memory of its own.
+    pub(crate) fn pages(&self) -> Option<&Arc<crate::twinpages::Pages>> {
+        self.pages.as_ref()
     }
 
     /// The depth plane's twin if it is made: barrier recording and memory
@@ -532,10 +539,12 @@ fn twin_plane_format(format: u32) -> Option<u32> {
 /// or R8 for the stencil plane of a format that has one, with unordered
 /// access only. A format with a stencil plane keeps the description of a
 /// twin for its depth plane, made at the first view of that plane
-/// ([`Twin::plane`]). Without a twin such views stay null.
+/// ([`Twin::plane`]). Without a twin such views stay null. `open`: the
+/// title makes the texture in unordered access.
 fn twin_texture(
     desc: &ResourceDesc,
     depth: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+    open: bool,
 ) -> Option<std::sync::Arc<Twin>> {
     use std::sync::atomic::Ordering::Relaxed;
     use windows::Win32::Graphics::Direct3D12::*;
@@ -567,28 +576,32 @@ fn twin_texture(
         Type: D3D12_HEAP_TYPE_DEFAULT,
         ..Default::default()
     };
-    let mut texture: Option<ID3D12Resource> = None;
-    // SAFETY: the description has the host layout, as in `host_texture`;
-    // the out pointer is ours.
-    let made = unsafe {
-        host.device.CreateCommittedResource(
-            &heap,
-            D3D12_HEAP_FLAG_NONE,
-            (&raw const d).cast(),
-            D3D12_RESOURCE_STATES(UNORDERED_ACCESS as i32),
-            None,
-            &mut texture,
-        )
+    // On shared pages (`crate::twinpages`), or with memory of its own.
+    let state = D3D12_RESOURCE_STATES(UNORDERED_ACCESS as i32);
+    let paged = if stencil {
+        None
+    } else {
+        // SAFETY: the description has the host layout, as in `host_texture`.
+        crate::twinpages::Pages::make(unsafe { &*(&raw const d).cast::<D3D12_RESOURCE_DESC>() }, state, open)
     };
-    if let Err(e) = made {
-        tracing::warn!(error = %e, desc = ?d, "no colour twin for a depth texture");
+    let (mut texture, pages) = paged.map_or((None, None), |(texture, pages)| (Some(texture), Some(pages)));
+    if texture.is_none() {
+        // SAFETY: as above; the out pointer is ours.
+        let made = unsafe {
+            host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, (&raw const d).cast(), state, None, &mut texture)
+        };
+        if let Err(e) = made {
+            tracing::warn!(error = %e, desc = ?d, "no colour twin for a depth texture");
+        }
     }
     let Some(texture) = texture else {
         TWINS[1].fetch_add(1, Relaxed);
         return None;
     };
-    crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &texture);
-    crate::residency_priority::set_resource(&host.device, &texture, crate::residency_priority::Priority::Critical);
+    if pages.is_none() {
+        crate::hostmem::committed(crate::hostmem::Pool::Textures, &heap, &texture);
+        crate::residency_priority::set_resource(&host.device, &texture, crate::residency_priority::Priority::Critical);
+    }
     crate::host::name(&texture, || {
         format!("depth twin {}x{} f{}", d.width, d.height, d.format)
     });
@@ -623,9 +636,12 @@ fn twin_texture(
         None
     };
     TWINS[0].fetch_add(1, Relaxed);
+    // (On shared pages it has no bytes of its own to count.)
+    let made = if pages.is_some() { HostTexture::at_handle } else { HostTexture::own };
     let twin = std::sync::Arc::new(Twin {
-        colour: std::sync::Arc::new(HostTexture::own(texture, UNORDERED_ACCESS)),
+        colour: std::sync::Arc::new(made(texture, UNORDERED_ACCESS)),
         through,
+        pages,
         plane: OnceLock::new(),
         plane_desc: plane_format.map(|format| ResourceDesc { format, ..d }),
         #[cfg(feature = "diagnostics")]
@@ -635,6 +651,29 @@ fn twin_texture(
         let _ = twin.plane_or_make();
     }
     Some(twin)
+}
+
+/// For tests: a title texture of 16-bit depth shaders also write, `[width, height, slices]`, never let go.
+#[cfg(test)]
+pub(crate) fn lamp_for_a_test([width, height, slices]: [u32; 3]) -> This {
+    let desc = ResourceDesc {
+        dimension: 3,
+        alignment: 0,
+        width: width.into(),
+        height,
+        depth_or_array_size: slices as u16,
+        mip_levels: 1,
+        format: 53,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 0,
+        flags: 6,
+    };
+    let memory: &'static mut [u8] = Box::leak(vec![0u8; (width * height * slices * 2) as usize + (64 << 10)].into_boxed_slice());
+    let r = new_address_resource(memory.as_ptr() as u64, desc, 0, std::ptr::null());
+    let this = std::ptr::from_ref(&*r).cast();
+    std::mem::forget(r);
+    this
 }
 
 #[cfg(test)]
@@ -696,7 +735,7 @@ mod twin_tests {
         for (format, split) in [(55, false), (40, false), (118, true), (45, true)] {
             let desc = depth(format);
             let (texture, _) = host_texture(&desc, 0, std::ptr::null(), Some(&[]), 0, None).unwrap();
-            let twin = twin_texture(&desc, &texture).unwrap();
+            let twin = twin_texture(&desc, &texture, false).unwrap();
             assert_eq!(twin.has_plane(), split);
             if lazy_depth_planes() {
                 assert!(twin.plane_if_made().is_none());
@@ -1761,7 +1800,7 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             crate::object::title_name(this).map(|n| format!(" \"{n}\"")).unwrap_or_default()
         )
     });
-    let twin = twin_texture(&r.desc, &texture);
+    let twin = twin_texture(&r.desc, &texture, matches!(r.host.layout, 3 | 20 | 26));
     // One line per depth texture with unordered access: its address is
     // the one target dumps and the captured frame's list of commands
     // name.

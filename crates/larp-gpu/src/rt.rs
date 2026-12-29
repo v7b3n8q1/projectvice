@@ -1573,6 +1573,13 @@ pub(crate) fn released(at: usize, len: usize) {
         return;
     }
     let (from, to) = (at as u64, at as u64 + len as u64);
+    {
+        let mut asked = ASKED_FOR.lock().unwrap_or_else(|e| e.into_inner());
+        let names: Vec<u64> = asked.range(from..to).map(|(&a, _)| a).collect();
+        for name in names {
+            asked.remove(&name);
+        }
+    }
     let ended_here: Vec<(u64, Structure)> = {
         let mut m = map();
         let Some(m) = m.as_mut() else { return };
@@ -2968,6 +2975,9 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
     for (i, d, dest) in dests {
         #[cfg(not(feature = "diagnostics"))]
         let _ = i;
+        if stands_as_asked(dest, d + 8) {
+            continue;
+        }
         if let Some(mut job) = job(dest, d + 8) {
             job.flags &= !0x20;
             if shrinks() && !job.top && job.flags & 0x1 == 0 {
@@ -2980,6 +2990,193 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
         }
     }
     record(list, jobs, true);
+}
+
+// ---- prebuilt structures asked for again ----
+//
+// The title has a prebuilt structure rehydrated again while its resource stays loaded: in an apartment of an
+// RX 6600's session the lists of every frame built some twenty batches, 10 ms of the card, where 1 to 2 is
+// the rule. On the console a rehydrate unpacks a few bytes; here it is a full build, in a new range where the
+// structure had been compacted, so the memory grew with it, from some 350 to 930 MB. What such a call asks for
+// stands already: the same blob, geometries and transforms, over memory not taken back since. The first
+// [`BUILDS_AS_ASKED`] are made all the same: the first may have read inputs still on their way to the card.
+
+/// Builds of one structure from the same inputs before the next such call is passed over.
+const BUILDS_AS_ASKED: u32 = 3;
+/// Geometries of a structure looked at; one with more is built every time.
+const KNOWN_GEOMETRIES: u32 = 64;
+
+/// By title address: what the last rehydrate there was asked to build from ([`asked_for`]), and how often in a row.
+static ASKED_FOR: Mutex<BTreeMap<u64, (u64, u32)>> = Mutex::new(BTreeMap::new());
+
+/// Since the last memory line: rehydrates asked for, those of them for what the last one there was, those
+/// passed over, and those whose inputs could not be told.
+static AGAIN: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// [`AGAIN`] since the last call, for the memory line.
+pub(crate) fn rehydrates_taken() -> [u64; 4] {
+    AGAIN.each_ref().map(|n| n.swap(0, Ordering::Relaxed))
+}
+
+/// `LARP_RT_REBUILD_SAME=1`: every rehydrate builds, as before.
+fn builds_the_same_again() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_RT_REBUILD_SAME").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// What a rehydrate at `dest` of the D3D12 inputs at `inputs` builds from, as a hash: the geometry descriptions but
+/// for where their transforms lie, the transforms, and some bytes of the blob and of each vertex and index buffer.
+/// `None` where the descriptions cannot be read, there is too much of it, or `memory` has none. `memory`: where the bytes of an address (and a
+/// length) can be read, `None` where they are not to be had. A streamed buffer's address is a piece's
+/// (`crate::pieces`), which is no memory: its system copy is read.
+fn asked_for(dest: u64, inputs: u64, memory: impl Fn(u64, u64) -> Option<u64>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Header { top, flags, count, descs } = header(inputs).ok()?;
+    if top || count > KNOWN_GEOMETRIES {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (flags, count).hash(&mut h);
+    // (Bytes that cannot be read tell nothing and are passed over: with the memory they lay in taken back the count
+    // starts anew, [`released`].)
+    memory(dest, 64).and_then(read::<[u64; 8]>).hash(&mut h);
+    for g in 0..u64::from(count) {
+        let mut words = read::<[u64; 7]>(descs + g * 56)?;
+        let transform = std::mem::take(&mut words[1]);
+        words.hash(&mut h);
+        if transform != 0 {
+            read::<[u64; 6]>(transform)?.hash(&mut h);
+        }
+        let (indices, vertices) = (words[3] & 0xFFFF_FFFF, words[3] >> 32);
+        let index_bytes = match words[2] as u32 {
+            0 => 0,
+            42 => indices * 4,
+            57 => indices * 2,
+            // Packed: how many bytes is the decoder's business; its start tells enough.
+            _ => 32,
+        };
+        for (at, len) in [(words[4], index_bytes), (words[5], vertices * (words[6] & 0x7FFF))] {
+            let Some(last) = len.checked_sub(32) else {
+                len.hash(&mut h);
+                continue;
+            };
+            let bytes = memory(at, len)?;
+            for from in [0, last / 2 & !3, last & !3] {
+                read::<[u32; 8]>(bytes + from).hash(&mut h);
+            }
+        }
+    }
+    Some(h.finish())
+}
+
+/// Counts a rehydrate asked for at `at` from `what`: how often in a row it was the same.
+fn times_asked(asked: &mut BTreeMap<u64, (u64, u32)>, at: u64, what: Option<u64>) -> u32 {
+    let Some(what) = what else {
+        asked.remove(&at);
+        return 1;
+    };
+    let entry = asked.entry(at).or_insert((what, 0));
+    *entry = if entry.0 == what { (what, entry.1.saturating_add(1)) } else { (what, 1) };
+    entry.1
+}
+
+/// Whether the rehydrate at `dest` of `inputs` would build what stands there already.
+fn stands_as_asked(dest: u64, inputs: u64) -> bool {
+    AGAIN[0].fetch_add(1, Ordering::Relaxed);
+    // (One a program was declared to write is not what its system copy says: built every time.)
+    let what = asked_for(dest, inputs, |at, len| {
+        crate::pieces::readable_unwritten(at, len, crate::pieces::Reader::Header)
+    });
+    if what.is_none() {
+        AGAIN[3].fetch_add(1, Ordering::Relaxed);
+    }
+    let times = times_asked(&mut ASKED_FOR.lock().unwrap_or_else(|e| e.into_inner()), dest, what);
+    if times > 1 {
+        AGAIN[1].fetch_add(1, Ordering::Relaxed);
+    }
+    // (One whose list is not submitted yet may run behind a trace of this one.)
+    let stands = times > BUILDS_AS_ASKED
+        && !builds_the_same_again()
+        && map_read()
+            .as_ref()
+            .and_then(|m| m.get(&dest))
+            .is_some_and(|s| !s.top && s.lease.is_some() && s.recorded.submitted());
+    if stands {
+        AGAIN[2].fetch_add(1, Ordering::Relaxed);
+    }
+    stands
+}
+
+#[cfg(test)]
+mod asked_again_tests {
+    use super::*;
+
+    #[test]
+    fn a_structure_is_the_same_until_its_blob_geometry_or_transform_changes() {
+        let mut blob = [7u64; 8];
+        let mut vertices = [1.0f32; 48];
+        let indices: [u16; 48] = std::array::from_fn(|i| i as u16);
+        let transforms = [[0.5f32; 12]; 2];
+        let mut geometry = [0u32; 14];
+        let wide = |g: &mut [u32; 14], at: usize, v: u64| (g[at], g[at + 1]) = (v as u32, (v >> 32) as u32);
+        geometry[1] = 1;
+        wide(&mut geometry, 2, transforms[0].as_ptr() as u64);
+        (geometry[4], geometry[5], geometry[6], geometry[7]) = (57, 6, 48, 16);
+        wide(&mut geometry, 8, indices.as_ptr() as u64);
+        wide(&mut geometry, 10, vertices.as_ptr() as u64);
+        geometry[12] = 12;
+        let inputs = |g: &[u32; 14]| {
+            // Type (bottom), flags, count, layout (array), and where the descriptions lie.
+            let mut i = [1u32, 0, 1, 0, 0, 0];
+            (i[4], i[5]) = (g.as_ptr() as u64 as u32, (g.as_ptr() as u64 >> 32) as u32);
+            i
+        };
+        let of = |blob: &[u64; 8], g: &[u32; 14]| {
+            let i = inputs(g);
+            asked_for(blob.as_ptr() as u64, i.as_ptr() as u64, |at, _| Some(at))
+        };
+        let first = of(&blob, &geometry);
+        assert!(first.is_some());
+        assert_eq!(of(&blob, &geometry), first);
+        wide(&mut geometry, 2, transforms[1].as_ptr() as u64);
+        assert_eq!(of(&blob, &geometry), first, "the same transform elsewhere");
+        vertices[47] = 2.0;
+        std::hint::black_box(&vertices);
+        let moved = of(&blob, &geometry);
+        assert_ne!(moved, first, "another last vertex");
+        blob[3] = 8;
+        assert_ne!(of(&blob, &geometry), moved, "another blob at the address");
+        blob[3] = 7;
+        geometry[7] = 15;
+        assert_ne!(of(&blob, &geometry), moved, "fewer vertices");
+        wide(&mut geometry, 10, 0x10);
+        assert_ne!(of(&blob, &geometry), moved, "other vertices, though they cannot be read");
+        assert_eq!(asked_for(blob.as_ptr() as u64, 0x10, |at, _| Some(at)), None, "no descriptions to read");
+
+        // A streamed buffer: its address faults, its bytes lie in the system copy.
+        let system = vertices.as_ptr() as u64;
+        let through = |g: &[u32; 14], written: bool| {
+            let i = inputs(g);
+            asked_for(blob.as_ptr() as u64, i.as_ptr() as u64, |at, _| match at {
+                0x10 if written => None,
+                0x10 => Some(system),
+                at => Some(at),
+            })
+        };
+        assert!(through(&geometry, false).is_some());
+        assert_eq!(through(&geometry, false), through(&geometry, false));
+        assert_eq!(through(&geometry, true), None, "a program wrote it");
+    }
+
+    #[test]
+    fn asks_count_in_a_row_and_start_anew_with_other_inputs() {
+        let mut asked = BTreeMap::new();
+        assert_eq!((0..4).map(|_| times_asked(&mut asked, 9, Some(1))).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        assert_eq!(times_asked(&mut asked, 9, Some(2)), 1);
+        assert_eq!(times_asked(&mut asked, 8, Some(2)), 1);
+        assert_eq!(times_asked(&mut asked, 9, None), 1);
+        assert_eq!(times_asked(&mut asked, 9, Some(2)), 1);
+    }
 }
 
 /// In place of the DLL's `CopyRaytracingAccelerationStructure(list, dest, source, mode)`: a
@@ -3948,6 +4145,8 @@ static SHRINK: Mutex<Shrink> = Mutex::new(Shrink {
 /// Structures copied and bytes read by the copies of one frame, at most.
 const SHRINK_MOST: usize = 48;
 const SHRINK_BYTES: u64 = 48 << 20;
+/// Entries taken off the queue in a frame, at most.
+const SHRINK_STALE: usize = 4096;
 /// Frames from a copy's recording to its use: every queue is behind it then.
 const SHRINK_AFTER: u64 = 4;
 /// Frames a structure's compacted size is waited for.
@@ -4016,12 +4215,15 @@ fn shrink(l: &HostList) {
     {
         let m = map_read();
         let Some(m) = m.as_ref() else { return };
-        for _ in 0..s.wanted.len().min(4 * SHRINK_MOST) {
-            if chosen.len() == SHRINK_MOST || bytes >= SHRINK_BYTES {
+        // Those built anew since they were noted, or gone, are only let go: they are not among the looked at.
+        let mut looked = 0;
+        for _ in 0..s.wanted.len().min(SHRINK_STALE) {
+            if chosen.len() == SHRINK_MOST || bytes >= SHRINK_BYTES || looked == 4 * SHRINK_MOST {
                 break;
             }
             let Some(w) = s.wanted.pop_front() else { break };
             let Some(from) = m.get(&w.at).filter(|f| f.build_gen == w.build_gen && f.compactable) else { continue };
+            looked += 1;
             match from.compacted_size() {
                 // A small one moves even where it saves nothing: with every one that stays gone, the slab
                 // of whole structures it lies in goes too.

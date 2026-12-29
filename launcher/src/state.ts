@@ -59,6 +59,8 @@ class LauncherState {
   updateRevision = 0
   updateProgress: UpdateProgress | undefined
   dismissedVersion = ''
+  // The version the last update replaced, while its files are kept.
+  updateBackup: string | null = null
   packages: Package[] = []
   runtimesChecked = false
   runtimeRequest = 0

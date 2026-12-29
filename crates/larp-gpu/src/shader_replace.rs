@@ -222,8 +222,14 @@ fn face_rig_supported(amd: bool, wine: bool, wave: u32, null: u32, heap_view: u3
 /// slot and the shared constant-buffer view by number, so it is used where the view heap is laid out so.
 const DOF_LIGHT: ReplacementKey = (ReplacementHash(0x456f_02b5_2910_aabc), "pixel");
 
-fn dof_light_supported(asked: Option<&str>, amd: bool, null: u32, heap_view: u32) -> bool {
-    asked.is_some_and(|v| v.trim() == "1") && amd && null == 999_999 && heap_view == 606_783
+/// `LARP_DOF_LIGHT`: `1` on any Radeon, `0` on none; unset, on RX 6000 cards, where it was played with.
+fn dof_light_supported(asked: Option<&str>, amd: bool, rdna2: bool, null: u32, heap_view: u32) -> bool {
+    let on = match asked.map(str::trim) {
+        Some("1") => true,
+        None | Some("") => rdna2,
+        _ => false,
+    };
+    on && amd && null == 999_999 && heap_view == 606_783
 }
 
 fn active_key(key: ReplacementKey) -> bool {
@@ -232,6 +238,7 @@ fn active_key(key: ReplacementKey) -> bool {
         return dof_light_supported(
             ASKED.get_or_init(|| std::env::var("LARP_DOF_LIGHT").ok()).as_deref(),
             larp_shader::emit::host_is_amd(),
+            larp_shader::emit::host_is_rdna2(),
             larp_shader::emit::view_heap_limit(),
             larp_shader::emit::heap_view_slot(),
         );
@@ -1148,12 +1155,13 @@ mod tests {
     }
 
     #[test]
-    fn the_light_depth_of_field_is_for_radeons_that_ask_with_this_layout() {
-        assert!(dof_light_supported(Some("1"), true, 999_999, 606_783));
-        assert!(!dof_light_supported(None, true, 999_999, 606_783));
-        assert!(!dof_light_supported(Some("0"), true, 999_999, 606_783));
-        assert!(!dof_light_supported(Some("1"), false, 999_999, 606_783));
-        assert!(!dof_light_supported(Some("1"), true, 999_998, 606_783));
-        assert!(!dof_light_supported(Some("1"), true, 999_999, 606_784));
+    fn the_light_depth_of_field_is_for_radeons_with_this_layout() {
+        assert!(dof_light_supported(Some("1"), true, false, 999_999, 606_783));
+        assert!(dof_light_supported(None, true, true, 999_999, 606_783), "unasked on an RX 6000");
+        assert!(!dof_light_supported(None, true, false, 999_999, 606_783));
+        assert!(!dof_light_supported(Some("0"), true, true, 999_999, 606_783));
+        assert!(!dof_light_supported(Some("1"), false, false, 999_999, 606_783));
+        assert!(!dof_light_supported(None, true, true, 999_998, 606_783));
+        assert!(!dof_light_supported(Some("1"), true, true, 999_999, 606_784));
     }
 }

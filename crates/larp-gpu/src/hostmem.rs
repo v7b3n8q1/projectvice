@@ -81,8 +81,10 @@ pub(crate) enum Pool {
     /// (`crate::descriptor::host`), the walks' directory and tables
     /// (`crate::memory`), buffers a list's copy goes through.
     Bind,
-    /// Frame generation's own textures (`crate::dlssfg`).
+    /// Frame generation's own textures (`crate::dlssfg`), and what its library takes (`crate::libmem`).
     FrameGen,
+    /// What AMD's and Intel's upscaler libraries take for themselves (`crate::libmem`).
+    Upscaler,
     /// The sharpening pass's copy of the upscaled picture (`crate::sharpen`).
     Sharpen,
     /// Ray Reconstruction's guide textures (`crate::rr`).
@@ -102,7 +104,7 @@ pub(crate) enum Pool {
 }
 
 /// Every pool, in [`Pool`]'s order.
-pub(crate) const POOLS: [Pool; 14] = [
+pub(crate) const POOLS: [Pool; 15] = [
     Pool::Streamed,
     Pool::Textures,
     Pool::Copies,
@@ -111,6 +113,7 @@ pub(crate) const POOLS: [Pool; 14] = [
     Pool::RayTracing,
     Pool::Bind,
     Pool::FrameGen,
+    Pool::Upscaler,
     Pool::Sharpen,
     Pool::RayReconstruction,
     Pool::Upload,
@@ -132,6 +135,7 @@ impl Pool {
             Pool::RayTracing => "ray tracing",
             Pool::Bind => "bind scratch, tables",
             Pool::FrameGen => "frame generation",
+            Pool::Upscaler => "upscaler",
             Pool::Sharpen => "sharpening",
             Pool::RayReconstruction => "ray reconstruction",
             Pool::Upload => "upload, staging",
@@ -182,19 +186,22 @@ fn sub(pool: usize, place: usize, bytes: u64) {
 /// `resource`, made committed in a heap of `heap`'s properties, is counted
 /// into `pool` until the host destroys it.
 pub(crate) fn committed(pool: Pool, heap: &D3D12_HEAP_PROPERTIES, resource: &ID3D12Resource) {
-    // SAFETY: a plain query of a live resource.
-    let desc = unsafe { resource.GetDesc() };
-    let bytes = if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
-        desc.Width.next_multiple_of(64 << 10)
-    } else {
-        let Some(host) = crate::host::host() else { return };
-        // SAFETY: a plain query on a live device.
-        unsafe { host.device.GetResourceAllocationInfo(0, &[desc]).SizeInBytes }
-    };
+    let Some(bytes) = bytes_of(resource) else { return };
     tag(resource, pool, place_of(heap), bytes);
     if crate::vramprobe::on() && place_of(heap) == Place::Card {
         crate::vramprobe::resource(&format!("{pool:?}"), resource, bytes);
     }
+}
+
+/// The memory a committed `resource` takes; `None` for a texture before there is a device to ask.
+pub(crate) fn bytes_of(resource: &ID3D12Resource) -> Option<u64> {
+    // SAFETY: a plain query of a live resource.
+    let desc = unsafe { resource.GetDesc() };
+    if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
+        return Some(desc.Width.next_multiple_of(64 << 10));
+    }
+    // SAFETY: a plain query on a live device.
+    Some(unsafe { crate::host::host()?.device.GetResourceAllocationInfo(0, &[desc]).SizeInBytes })
 }
 
 /// `heap`, made for `pool` and used whole by it, is counted into it until

@@ -2,7 +2,7 @@
 param([string]$Cel = '')
 $ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $me = $PSScriptRoot; $pv = Split-Path -Parent $me; $src = Split-Path -Parent $pv; $top = Split-Path -Parent $src; $inst = "$top\projectvicegractu"; $z = 'C:\Users\' + $env:USERNAME + '\Desktop\port\_zrodla'
-$v = '0.1.7-beta'; $rel = if ($Cel) { $Cel } else { "$top\Wydanie" }; $out = "$rel\ProjectVice"
+$v = '0.2.0'; $rel = if ($Cel) { $Cel } else { "$top\Wydanie" }; $out = "$rel\ProjectVice"
 foreach ($x in $out, "$rel\ProjectVice-$v.zip", "$rel\ProjectVice-$v-source.zip", "$rel\ProjectVice-setup.exe", "$rel\SHA256.txt") { if (Test-Path $x) { Remove-Item -Recurse -Force $x } }
 New-Item -ItemType Directory -Force "$out\licenses", "$out\scripts" | Out-Null
 Copy-Item "$src\target-wydanie\release\vodka.exe" "$out\ProjectVice.exe"; Copy-Item "$src\launcher\src-tauri\target-wydanie\release\larp-launcher.exe" "$out\ProjectVice-Launcher.exe"
@@ -23,7 +23,7 @@ $bad = @(Personal ([IO.Directory]::EnumerateFiles($out, '*', 'AllDirectories')))
 $game = @([IO.Directory]::EnumerateFiles($out, '*', 'AllDirectories') | Where-Object { $_ -match 'larp-image|\\(data|cache|logs|webview)\\|launcher-config' }); if ($game) { throw "game data or settings: $($game -join ', ')" }
 Pack $out "$rel\ProjectVice-$v.zip" 'ProjectVice' $null
 $s = Join-Path $env:TEMP ('pv-src-' + [guid]::NewGuid().ToString('N')); robocopy $src $s /E /XD target target-wydanie target-podglad target-test target-szybki node_modules .pnpm-store dist .git podglad podglad-obsidian podglad-ember podglad-0.1.0 w-toku bin .github .claude /XF .portwatch *.log *.log.f *.png /NFL /NDL /NJH /NJS /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy $LASTEXITCODE" }
-foreach ($keep in @('launcher\src-tauri\icons\icon.png', 'projectvice\logo.png') + @(Get-ChildItem "$src\launcher\public\f9\*.png" | ForEach-Object { "launcher\public\f9\$($_.Name)" })) { if (Test-Path "$src\$keep") { New-Item -ItemType Directory -Force (Split-Path "$s\$keep") | Out-Null; Copy-Item "$src\$keep" "$s\$keep" } }
+foreach ($keep in @('launcher\src-tauri\icons\icon.png', 'projectvice\logo.png', 'projectvice\baner.png') + @(Get-ChildItem "$src\launcher\public\f9\*.png" | ForEach-Object { "launcher\public\f9\$($_.Name)" })) { if (Test-Path "$src\$keep") { New-Item -ItemType Directory -Force (Split-Path "$s\$keep") | Out-Null; Copy-Item "$src\$keep" "$s\$keep" } }
 $bad = @(Personal ([IO.Directory]::EnumerateFiles($s, '*', 'AllDirectories') | Where-Object { (Get-Item -LiteralPath $_).Length -lt 20MB })); if ($bad) { "source, personal data in: $($bad -join ', ')"; throw 'source' }
 Pack $s "$rel\ProjectVice-$v-source.zip" "ProjectVice-$v-source" $null
 # the same tree, ready for a repository

@@ -1,4 +1,5 @@
 import { backendText } from './backend-text'
+import { confirmAction } from './confirm'
 import { icons } from './controls'
 import { setNotice } from './feedback'
 import { t } from './i18n'
@@ -11,12 +12,15 @@ import { views } from './views'
 import { invoke } from '@tauri-apps/api/core'
 
 const laterKey = 'vodka.updateLater'
+function putOff(version: string): void {
+  state.dismissedVersion = version
+  try { localStorage.setItem(laterKey, version) } catch { /* session only */ }
+}
 
 function dismissUpdate(): void {
   const version = state.updateInfo?.latestVersion
   if (!version) return
-  state.dismissedVersion = version
-  try { localStorage.setItem(laterKey, version) } catch { /* session only */ }
+  putOff(version)
   drawUpdateUi()
   el('rail-update-btn')?.focus({ preventScroll: true })
 }
@@ -41,6 +45,7 @@ function updateMenu(): string {
       <button type="button" data-action="review-update" id="menu-update" hidden></button>
       <button type="button" data-action="check-update" id="menu-check">${icons.refresh}${tx('Check for updates')}</button>
       <button type="button" data-action="previous-versions" id="menu-versions">${icons.revert}${tx('Other versions')}</button>
+      <button type="button" data-action="undo-update" id="menu-undo" hidden>${icons.revert}${tx('Undo the last update')}</button>
       <p role="status" id="update-result" hidden></p>`}
     </div>`
 }
@@ -87,6 +92,11 @@ function drawUpdateUi(): void {
   if (check) check.setAttribute('aria-disabled', String(state.updateChecking || state.updateInstalling))
   const versions = el<HTMLButtonElement>('menu-versions')
   if (versions) versions.disabled = updateBusy()
+  for (const undo of document.querySelectorAll<HTMLButtonElement>('[data-action="undo-update"]')) {
+    undo.hidden = !state.updateBackup
+    undo.disabled = updateBusy()
+    undo.title = state.updateBackup ? 'v' + state.updateBackup : ''
+  }
   const progress = el('update-progress')
   if (progress) {
     progress.hidden = !state.updateInstalling
@@ -172,6 +182,20 @@ async function checkForUpdates(manual: boolean): Promise<void> {
     state.updateChecking = false
     drawUpdateUi()
   }
+  // Asked once at start; Later leaves that version to the version menu.
+  if (!manual && state.updateInfo?.updateAvailable && state.updateInfo.latestVersion !== state.dismissedVersion &&
+    !state.firstRunPending && !document.querySelector('dialog')) showUpdate()
+}
+
+// Whether the last update can be undone. Asked again whenever the core's place changes hands.
+export async function refreshUpdateBackup(): Promise<void> {
+  if (state.boot?.platform?.updateMode === 'manual') return
+  try {
+    state.updateBackup = await invoke<string | null>('update_backup', { larpExe: state.config.paths.larpExe })
+  } catch {
+    state.updateBackup = null
+  }
+  drawUpdateUi()
 }
 
 function guardRepeat(event: KeyboardEvent): void {
@@ -191,15 +215,18 @@ function showUpdate(): void {
     <p>${tx('Installed v{0}', info.currentVersion)}</p>
     <p>${tx('ProjectVice will verify the download against the SHA-256 checksum from {0}.', info.source ?? 'GitHub')}</p>
     <div class="release-notes" tabindex="0" dir="auto">${esc(info.notes.trim() || info.releaseName)}</div>
-    <p>${tx('Your settings, saves and shader cache are kept.')}</p>
+    <p>${tx('Your settings, saves and shader cache are kept.')} ${tx('The version you have now is kept too, so you can undo the update.')}</p>
     <div class="version-actions">
-      <button class="btn" type="button" autofocus>${tx('Cancel')}</button>
+      <button class="btn" type="button" autofocus>${tx('Later')}</button>
       <button class="btn primary" type="button">${tx('Update & Restart')}</button>
     </div>`
   const [cancel, next] = dialog.querySelectorAll('button')
   dialog.onkeydown = guardRepeat
   dialog.onclose = () => dialog.remove()
-  cancel.onclick = () => dialog.close()
+  cancel.onclick = () => {
+    dialog.close()
+    dismissUpdate()
+  }
   next.onclick = event => {
     if (!dialog.open || event.detail > 1 || info.latestVersion !== state.updateInfo?.latestVersion) return
     dialog.close()
@@ -296,7 +323,23 @@ async function showPreviousVersions(): Promise<void> {
   }
 }
 
+async function undoUpdate(): Promise<void> {
+  const version = state.updateBackup
+  if (!version || updateBusy() || document.querySelector('dialog')) return
+  const yes = await confirmAction(t('Go back to ProjectVice v{0}?', version),
+    `<p>${tx('Its files are still on this PC, so nothing is downloaded. Your settings, saves and shader cache stay as they are.')}</p>`,
+    t('Go back and restart'))
+  if (!yes) return
+  // The version gone back from is not offered again at the next start.
+  putOff(state.boot.appVersion)
+  await replaceVersion('undo_update', {})
+}
+
 async function installUpdate(version?: string): Promise<void> {
+  await replaceVersion('install_update', { version: version ?? null })
+}
+
+async function replaceVersion(command: 'install_update' | 'undo_update', args: { version?: string | null }): Promise<void> {
   if (state.boot?.platform?.updateMode === 'manual') return
   if (state.updateInstalling) return
   if (state.editingProfile || state.modsBusy || state.setupBusy) {
@@ -317,7 +360,7 @@ async function installUpdate(version?: string): Promise<void> {
   try {
     if (state.runtimeAuto?.active) await state.runtimeAuto.stop()
     await flushPendingWrites()
-    await invoke<UpdateInfo>('install_update', { larpExe: state.config.paths.larpExe, version: version ?? null })
+    await invoke(command, { larpExe: state.config.paths.larpExe, ...args })
   } catch (error) {
     setUpdateEditingLocked(false)
     state.updateProgress = undefined
@@ -327,4 +370,4 @@ async function installUpdate(version?: string): Promise<void> {
   }
 }
 
-export { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, updateLocksClose, updateMenu }
+export { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, showPreviousVersions, showUpdate, undoUpdate, updateLocksClose, updateMenu }

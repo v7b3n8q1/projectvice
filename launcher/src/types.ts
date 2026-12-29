@@ -281,7 +281,7 @@ export interface UpdateInfo {
   notes: string
   assetUrl: string | null
   assetSize: number | null
-  checksumsUrl: string | null
+  prerelease: boolean
   source?: string
 }
 

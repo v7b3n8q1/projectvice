@@ -85,6 +85,7 @@ pub(crate) fn class(pool: Pool) -> Class {
         | Pool::FedHeap
         | Pool::RayTracing
         | Pool::FrameGen
+        | Pool::Upscaler
         | Pool::Sharpen
         | Pool::RayReconstruction
         | Pool::Upload
@@ -114,6 +115,15 @@ pub(crate) fn asked_budget() -> u64 {
     ASKED.load(Relaxed)
 }
 
+/// What the layer leaves of the card for memory the system moved off it (`crate::vramprobe`), in bytes. The system's
+/// count of the use has nothing of what is away, so a card that is over full looks as if it had room.
+static HELD_BACK: AtomicU64 = AtomicU64::new(0);
+
+/// From now on `bytes` of the card are left; how many were.
+pub(crate) fn hold_back(bytes: u64) -> u64 {
+    HELD_BACK.swap(bytes, Relaxed)
+}
+
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
@@ -121,7 +131,7 @@ pub(crate) struct Figures {
     pub(crate) budget: u64,
     /// The system's own budget.
     pub(crate) system: u64,
-    /// The card's own memory in use, by the system's count.
+    /// The card's own memory in use, by the system's count, and what is left for memory off the card ([`hold_back`]).
     pub(crate) used: u64,
 }
 
@@ -185,7 +195,7 @@ fn refresh_look(l: &mut Look) {
     l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
         budget: if asked == 0 { system } else { system.min(asked) },
         system,
-        used,
+        used: used + HELD_BACK.load(Relaxed),
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     l.placed = 0;
@@ -485,6 +495,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     if last == frame || PRESSURE_FRAME.compare_exchange(last, frame, Relaxed, Relaxed).is_err() {
         return;
     }
+    crate::twinpages::tick();
     let Some((refused_total, used, budget)) = crate::pager::pressure_sample() else { return };
     let Ok(mut g) = PRESSURE.try_lock() else { return };
     let (p, seen) = &mut *g;
@@ -569,7 +580,21 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
     // unmapped ones a holder of their host copy keeps), the idle host
     // lists, and the process's own memory.
     let [placed, placed_hosted, placed_bytes] = crate::resource::placed_census();
+    let [twins, twins_whole, twins_held, twins_kept, twins_lost] = crate::twinpages::figures();
+    let [upscaler, generator] = crate::libmem::taken_mb();
+    let [rt_asked, rt_same, rt_passed, rt_unread] = crate::rt::rehydrates_taken();
     tracing::info!(
+        twins,
+        twins_whole_mb = twins_whole,
+        twins_held_mb = twins_held,
+        twins_kept,
+        twins_lost,
+        upscaler_took_mb = upscaler,
+        generator_took_mb = generator,
+        rt_asked,
+        rt_same,
+        rt_passed,
+        rt_unread,
         placed_textures = placed,
         placed_hosted,
         placed_hosted_mb = mb(placed_bytes),
@@ -580,7 +605,8 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         ram_mb = mb(crate::host::private_resident()),
         pools = %pools,
         free_in_layer_heaps_mb = free,
-        card_mb = mb(f.used),
+        card_mb = mb(f.used.saturating_sub(HELD_BACK.load(Relaxed))),
+        held_back_mb = mb(HELD_BACK.load(Relaxed)),
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
         heaps_mb = mb(heaps),

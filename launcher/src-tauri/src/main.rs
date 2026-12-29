@@ -819,7 +819,6 @@ async fn import_runtime(
 
 #[tauri::command]
 async fn check_update() -> Reply<updater::UpdateInfo> {
-    own_builds_only()?;
     platform::authorize_update()?;
     async_runtime::spawn_blocking(|| reply(updater::check()))
         .await
@@ -828,7 +827,6 @@ async fn check_update() -> Reply<updater::UpdateInfo> {
 
 #[tauri::command]
 async fn previous_releases() -> Reply<Vec<updater::UpdateInfo>> {
-    own_builds_only()?;
     platform::authorize_update()?;
     async_runtime::spawn_blocking(|| reply(updater::previous_releases()))
         .await
@@ -842,7 +840,6 @@ async fn install_update(
     larp_exe: PathBuf,
     version: Option<String>,
 ) -> Reply<updater::UpdateInfo> {
-    own_builds_only()?;
     platform::authorize_update()?;
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
@@ -854,10 +851,23 @@ async fn install_update(
     .map_err(|error| error.to_string())?
 }
 
-/// ProjectVice has no update server. The updater it inherits would install
-/// vodka-rdna over this build, so its commands are refused.
-fn own_builds_only() -> Reply<()> {
-    Err("ProjectVice has no automatic updates".into())
+/// The version the last update replaced, while its files are still there.
+#[tauri::command]
+fn update_backup(larp_exe: PathBuf) -> Option<String> {
+    updater::backup_version(&larp_exe)
+}
+
+#[tauri::command]
+async fn undo_update(app: AppHandle, state: State<'_, Launcher>, larp_exe: PathBuf) -> Reply<String> {
+    platform::authorize_update()?;
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply(freeze_for_update(&state, || {
+            updater::undo_and_restart(&app, &state.base, &larp_exe)
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Community links the launcher may open. Only these fixed URLs are accepted.
@@ -1297,6 +1307,8 @@ fn main() {
             check_update,
             previous_releases,
             install_update,
+            update_backup,
+            undo_update,
             open_logs,
             open_cache,
             list_mods,

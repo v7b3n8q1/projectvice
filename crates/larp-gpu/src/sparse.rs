@@ -89,10 +89,12 @@ pub(crate) enum Class {
     Structures = 1,
     /// The buffers of streamed geometry's pieces.
     Geometry = 2,
+    /// Depth textures' colour twins (`crate::twinpages`): textures, one chunk each.
+    DepthTwins = 3,
 }
 
 /// How many [`Class`]es there are.
-const CLASSES: usize = 3;
+const CLASSES: usize = 4;
 
 impl Class {
     /// The pool of the memory account its chunks' memory is counted in.
@@ -100,6 +102,15 @@ impl Class {
         match self {
             Class::Positions | Class::Structures => crate::hostmem::Pool::RayTracing,
             Class::Geometry => crate::hostmem::Pool::Geometry,
+            Class::DepthTwins => crate::hostmem::Pool::Textures,
+        }
+    }
+
+    /// The heaps its chunks are pieces of.
+    fn heaps(self) -> crate::heaps::Kind {
+        match self {
+            Class::DepthTwins => crate::heaps::Kind::CardTextureTiles,
+            _ => crate::heaps::Kind::Card,
         }
     }
 
@@ -109,7 +120,7 @@ impl Class {
     fn tier(self) -> i32 {
         match self {
             Class::Positions | Class::Structures => D3D12_TILED_RESOURCES_TIER_1.0,
-            Class::Geometry => D3D12_TILED_RESOURCES_TIER_2.0,
+            Class::Geometry | Class::DepthTwins => D3D12_TILED_RESOURCES_TIER_2.0,
         }
     }
 }
@@ -136,6 +147,7 @@ pub(crate) struct Span {
     sparse: Arc<Sparse>,
     first: u32,
     last: u32,
+    fresh: bool,
 }
 
 /// A chunk with memory: its users, its piece, whether its mapping was sent, and since when it
@@ -286,6 +298,33 @@ impl Sparse {
             });
             return None;
         };
+        Some(Arc::new(Self::registered(resource, width, chunk, class)))
+    }
+
+    /// A reserved texture of `desc` starting in `state`, mapped whole or not at all: one chunk. `None` below tier 2,
+    /// where it cannot be made, for one with mips packed into shared tiles, and for one larger than its heaps.
+    pub(crate) fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES, class: Class) -> Option<Arc<Sparse>> {
+        let host = crate::host::host()?;
+        if tier(&host.device) < class.tier() {
+            return None;
+        }
+        let desc = crate::poolheap::reserved_desc(desc);
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation of a texture.
+        unsafe { host.device.CreateReservedResource(&desc, state, None, &mut made) }.ok()?;
+        let resource = made?;
+        let (mut tiles, mut packed) = (0, D3D12_PACKED_MIP_INFO::default());
+        // SAFETY: a plain query of a live texture; no subresource is asked for.
+        unsafe {
+            host.device.GetResourceTiling(&resource, Some(&mut tiles), Some(&mut packed), None, None, 0, std::ptr::null_mut());
+        }
+        let width = u64::from(tiles) * TILE;
+        let fits = (1..=crate::heaps::TEXTURE_TILE_HEAP).contains(&width) && packed.NumPackedMips == 0;
+        fits.then(|| Arc::new(Self::registered(resource, width, width, class)))
+    }
+
+    /// It is in the registry from here, nothing mapped.
+    fn registered(resource: ID3D12Resource, width: u64, chunk: u64, class: Class) -> Sparse {
         let id = {
             let mut r = registry();
             let id = r.next;
@@ -298,12 +337,17 @@ impl Sparse {
         };
         BUFFERS[class as usize].fetch_add(1, Ordering::Relaxed);
         RESERVED[class as usize].fetch_add(width, Ordering::Relaxed);
-        Some(Arc::new(Sparse { id, resource, width, chunk, class }))
+        Sparse { id, resource, width, chunk, class }
     }
 
     /// The buffer (its width the size asked for, on its chunk).
     pub(crate) fn resource(&self) -> &ID3D12Resource {
         &self.resource
+    }
+
+    /// Its bytes, mapped or not.
+    pub(crate) fn size(&self) -> u64 {
+        self.width
     }
 
     /// A span of the `len` bytes at `at` (from its start): every chunk they touch counts a user
@@ -320,14 +364,16 @@ impl Sparse {
         let mut r = registry();
         let Registry { buffers, to_map, .. } = &mut *r;
         let entry = buffers.get_mut(&self.id)?;
+        let mut fresh = false;
         for c in first..=last {
             if let Some(k) = entry.chunks.get_mut(&c) {
                 k.users += 1;
                 k.idle_at = None;
                 continue;
             }
-            match crate::heaps::tiles(&host.device, crate::heaps::Kind::Card, self.class.pool(), self.chunk) {
+            match crate::heaps::tiles(&host.device, self.class.heaps(), self.class.pool(), self.chunk) {
                 Some(tiles) => {
+                    fresh = true;
                     entry.chunks.insert(c, Chunk { users: 1, tiles, mapped: false, idle_at: None });
                     to_map.insert((self.id, c));
                     HELD[self.class as usize].fetch_add(self.chunk, Ordering::Relaxed);
@@ -352,7 +398,7 @@ impl Sparse {
         if !r.to_map.is_empty() {
             URGENT.store(true, Ordering::Release);
         }
-        Some(Span { sparse: self.clone(), first, last })
+        Some(Span { sparse: self.clone(), first, last, fresh })
     }
 }
 
@@ -387,6 +433,11 @@ impl Drop for Sparse {
 }
 
 impl Span {
+    /// Whether some of its chunks had no memory before: what lies there is not what the last user left.
+    pub(crate) fn fresh(&self) -> bool {
+        self.fresh
+    }
+
     /// Its chunks: the buffer's id, the first and the last.
     pub(crate) fn chunks(&self) -> (u64, u32, u32) {
         (self.sparse.id, self.first, self.last)
@@ -718,6 +769,11 @@ pub(crate) fn check(submission: u64, lists: &[(u64, Vec<SpanRef>)]) {
              chunks found unfit"
         );
     }
+}
+
+/// Bytes of `class`'s chunks with memory.
+pub(crate) fn held(class: Class) -> u64 {
+    HELD[class as usize].load(Ordering::Relaxed)
 }
 
 /// A class's counts for the ray-tracing report.

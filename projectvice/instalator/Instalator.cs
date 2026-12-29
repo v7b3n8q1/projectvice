@@ -24,8 +24,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("ProjectVice")]
 [assembly: AssemblyCompany("zariusz")]
 [assembly: AssemblyCopyright("GPL-3.0")]
-[assembly: AssemblyVersion("0.1.7.0")]
-[assembly: AssemblyFileVersion("0.1.7.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
 #if UNINSTALLER
 [assembly: AssemblyTitle("ProjectVice Uninstall")]
 #else
@@ -34,7 +34,7 @@ using Microsoft.Win32;
 
 static class Program
 {
-    public const string Version = "0.1.7-beta";
+    public const string Version = "0.2.0";
     public const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectVice";
     public const string Manifest = "installed.txt";
 
@@ -252,7 +252,7 @@ class Remover
         var files = File.ReadAllLines(list).Where(f => f.Length > 0).ToList();
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // made by ProjectVice itself while it was used
-        var own = new List<string> { "cache", "logs", "webview", "shader-replace", "dlss", "streamline", "fsr", "xess", "D3D12" };
+        var own = new List<string> { "cache", "logs", "webview", "shader-replace", "dlss", "streamline", "fsr", "xess", "D3D12", "update-backup" };
         if (!keep) own.Add("data");
         int i = 0;
         foreach (string f in files)

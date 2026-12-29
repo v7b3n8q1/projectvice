@@ -10,7 +10,7 @@
 //! They are built in because the launcher keeps the `shader-replace` folder as VODKA's latest release has it. On
 //! another card, or with `LARP_GUARDED_SHADERS=0`, the folder's are used (`larp_gpu::shader_replace`).
 //!
-//! One more is VODKA 0.8.1's depth of field composite, used with `LARP_DOF_LIGHT=1`.
+//! One more is VODKA 0.8.1's depth of field composite, used on RX 6000 cards and with `LARP_DOF_LIGHT=1`.
 
 use larp_hle::modules::d3d12x::shader_replace;
 

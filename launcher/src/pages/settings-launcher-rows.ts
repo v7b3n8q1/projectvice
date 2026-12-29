@@ -5,6 +5,7 @@ import { saveConfig } from '../persistence'
 import { el, tx } from '../render'
 import { state } from '../state'
 import { renderSwitch } from '../ui'
+import { checksAtStart } from '../update-start'
 import { views } from '../views'
 
 let savingWindowState: boolean | undefined
@@ -23,6 +24,15 @@ export function renderLauncherRows(): string {
         ${renderSwitch('launcher', 'rememberWindowState', 'Remember window size and maximized state', checked, savingWindowState !== undefined)}
       </div>
     </div>
+    ${state.boot?.platform?.updateMode === 'manual' ? '' : `<div class="setting-row" data-row-key="updateAtStart">
+      <div class="setting-info">
+        <label class="setting-label" for="launcher-updateAtStart">${tx('Ask about new versions at start')}</label>
+        <p class="setting-desc">${tx('The launcher asks GitHub whether there is a newer ProjectVice. Nothing is installed without your yes.')}</p>
+      </div>
+      <div class="setting-control-cell">
+        ${renderSwitch('launcher', 'updateAtStart', 'Ask about new versions at start', checksAtStart(), false)}
+      </div>
+    </div>`}
     ${state.boot?.platform?.shortcut === false ? '' : `<div class="setting-row" data-row-key="desktopShortcut">
       <div class="setting-info">
         <span class="setting-label" id="shortcut-label">${tx('Desktop shortcut')}</span>

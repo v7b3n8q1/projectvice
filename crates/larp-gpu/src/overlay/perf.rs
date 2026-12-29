@@ -171,6 +171,7 @@ fn pools(account: &crate::hostmem::Account, used: u64) -> Vec<larp_overlay::Pool
             Pool::Copies => "Copies",
             Pool::Bind => "Bindings",
             Pool::FrameGen => "Frame generation",
+            Pool::Upscaler => "Upscaler",
             Pool::Sharpen => "Sharpening",
             Pool::RayReconstruction => "Ray Reconstruction",
             Pool::Upload => "Upload",

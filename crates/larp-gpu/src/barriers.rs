@@ -817,6 +817,10 @@ pub(crate) struct Read {
     /// texture what the twin holds ahead of the second (not where the
     /// other layout is UNDEFINED: nothing is held).
     twins: Vec<(bool, usize, std::sync::Arc<crate::resource::Twin>, [u32; 6])>,
+    /// The entries that take a depth texture whose twin is on shared pages
+    /// into unordered access or out of it (`crate::twinpages`), with the
+    /// pages the list holds.
+    twin_moves: Vec<TwinMove>,
     /// Texture entries whose texture has no host texture (the host refused
     /// it): not passed.
     refused: u32,
@@ -847,6 +851,7 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
     read.copies.clear();
     read.says.clear();
     read.twins.clear();
+    read.twin_moves.clear();
     read.refused = 0;
     #[cfg(feature = "diagnostics")]
     {
@@ -940,6 +945,14 @@ impl Texture {
         self.flags & BARRIER_FLAG_DISCARD != 0 || self.layout.contains(&LAYOUT_UNDEFINED)
     }
 }
+
+/// An entry of a texture whose twin is on shared pages ([`Read::twin_moves`]).
+type TwinMove = (
+    std::sync::Arc<crate::twinpages::Pages>,
+    [u32; 6],
+    crate::twinpages::Entry,
+    Option<std::sync::Arc<crate::sparse::Span>>,
+);
 
 /// Queue-specific UAV / COMMON enhanced-barrier layout values that may touch a
 /// depth texture's colour twin alongside generic `UNORDERED_ACCESS` / `COMMON`.
@@ -1210,7 +1223,16 @@ impl Read {
         };
         if let Some(twin) = twin {
             let [from, to] = r.layout;
-            let (emit_global, copy) = twin_barrier_actions(from, to, r.flags);
+            let (emit_global, mut copy) = twin_barrier_actions(from, to, r.flags);
+            if let Some(pages) = twin.pages()
+                && let Some(entry) = crate::twinpages::entry(r.layout, r.flags, copy.is_some())
+            {
+                let (held, gone) = pages.recorded(r.sub, entry);
+                if gone {
+                    copy = Some(true);
+                }
+                self.twin_moves.push((pages.clone(), r.sub, entry, held));
+            }
             if emit_global {
                 // The shaders' unordered access is the twin's, a texture the
                 // entry does not name: its sync and access also as a global
@@ -1863,6 +1885,9 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         }
         for (_, at, twin, sub) in read.twins.iter().filter(|t| t.0) {
             list.twin_in(&read.copies[*at], twin, *sub);
+        }
+        for (pages, sub, entry, held) in read.twin_moves.drain(..) {
+            list.twin_moves(pages, sub, entry, held);
         }
         // (The list holds the textures from here: `HostList::stated`.)
         read.textures.clear();

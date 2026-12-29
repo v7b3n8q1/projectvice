@@ -25,7 +25,7 @@ async function open(startupStatus, duringLoad = []) {
     },
     tab: 'Play', telemetry: {}, window: { addEventListener() {}, setTimeout() {} },
     mountShell() {}, startBootSplash() {}, playBrandIntro() {}, splashStatus() {}, t: String, wireEvents() {}, applyThemeToDocument() {}, applyUiScale() {},
-    renderPane() { mounted = true }, syncWindowMaxState() {}, drawUpdateUi() {},
+    renderPane() { mounted = true }, syncWindowMaxState() {}, drawUpdateUi() {}, refreshUpdateBackup() {}, checksAtStart: () => true,
     refreshReady() {}, refreshSettings() {}, refreshBindings() {}, refreshSetup() {},
     async detectHardware() {}, resetLiveMetrics() {},
     setNotice(text, error, actions) { notices.push({ text, error, actions }) },

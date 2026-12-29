@@ -205,3 +205,287 @@ fn card_constant_pool_limits_spare_vram_after_release() {
     assert!(spare <= before + (32 << 20), "{spare} Bind bytes after release");
     assert!(active - spare >= 1 << 20, "excess slabs still live after release");
 }
+
+/// The fed heap's small copies as a frame sends them, by both ways: put up by the copy queue with the graphics queue
+/// waiting for it, and scattered on the graphics queue itself. Prints milliseconds from the first call to the graphics
+/// queue having come past them, and checks that both leave the same bytes.
+#[test]
+#[ignore = "requires an isolated D3D12 test process; measures the card"]
+fn small_copies_by_the_copy_queue_and_by_scatter() {
+    // SAFETY: a test process of its own, before the switch is read.
+    unsafe { std::env::set_var("LARP_HEAP_SCATTER", "1") };
+    let host = host().expect("a D3D12 device with enhanced barriers");
+    println!("D3D12 adapter: {}", adapter_name(host));
+    let _submission = host.submitted.lock().unwrap_or_else(|e| e.into_inner());
+    const HEAP: u64 = 64 << 20;
+    const UP: u64 = 8 << 20;
+    let into = [0, 1].map(|_| host.uav_buffer(Pool::Diagnostics, HEAP).unwrap());
+    let (from, bytes) = host.upload_buffer(Pool::Upload, UP).unwrap();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for i in 0..UP as usize / 8 {
+        unsafe { bytes.cast::<u64>().add(i).write(next()) };
+    }
+    let fence: ID3D12Fence = unsafe { host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+    let mut value = 0;
+    let mut number = 1_000_000;
+    let mut past = |queue: &ID3D12CommandQueue| {
+        value += 1;
+        unsafe { queue.Signal(&fence, value) }.unwrap();
+        while unsafe { fence.GetCompletedValue() } < value {
+            std::hint::spin_loop();
+        }
+    };
+    let graphics = &host.queues[crate::queues::GRAPHICS];
+    for (n, len) in [(64, 256), (500, 256), (1000, 256), (2500, 256), (2500, 1024), (300, 8192), (40, 65536)] {
+        let mut times = [Vec::new(), Vec::new()];
+        for round in 0..30 {
+            let slot = HEAP / n / 256 * 256;
+            let places: Vec<(u64, u64)> =
+                (0..n).map(|i| (i * slot + next() % (slot / 2 / 256) * 256, (i * len) % (UP - len) / 256 * 256)).collect();
+            for (way, to) in into.iter().enumerate() {
+                let copies: Vec<CopyUp<&ID3D12Resource>> = places
+                    .iter()
+                    .map(|&(at, offset)| CopyUp { class: CopyClass::Heap, to, from: &from, offset, at, len })
+                    .collect();
+                number += 1;
+                let began = std::time::Instant::now();
+                if way == 0 {
+                    host.copy_send(number, &copies);
+                    host.behind_copies(crate::queues::GRAPHICS);
+                } else {
+                    // Under 64 of them it leaves them to the copy queue, as the caller then does.
+                    let scattered = host.heap_scatter_send(number, &copies, None);
+                    assert_eq!(scattered, copies.len() >= 64);
+                    if !scattered {
+                        host.copy_send(number, &copies);
+                        host.behind_copies(crate::queues::GRAPHICS);
+                    }
+                }
+                past(graphics);
+                if round > 5 {
+                    times[way].push(began.elapsed().as_secs_f64() * 1e3);
+                }
+                FINISHED.store(number, Ordering::Release);
+            }
+        }
+        let [by_copy, by_scatter] = times.map(|mut t| {
+            t.sort_by(f64::total_cmp);
+            t[t.len() / 2]
+        });
+        println!("{n} copies of {len} bytes: copy queue {by_copy:.3} ms, scatter {by_scatter:.3} ms");
+    }
+    // The same bytes by both ways, with places over each other among them.
+    let back = host.read_back_buffer(Pool::Diagnostics, 2 * HEAP).unwrap();
+    let mut read = std::ptr::null_mut();
+    unsafe { back.Map(0, None, Some(&mut read)) }.unwrap();
+    let read = read.cast::<u8>();
+    let places: Vec<(u64, u64, u64)> =
+        (0..2000).map(|_| (next() % (1 << 20) / 4 * 4, next() % (UP - 4096) / 4 * 4, (next() % 1024 + 1) * 4)).collect();
+    for (way, to) in into.iter().enumerate() {
+        let copies: Vec<CopyUp<&ID3D12Resource>> = places
+            .iter()
+            .map(|&(at, offset, len)| CopyUp { class: CopyClass::Heap, to, from: &from, offset, at, len })
+            .collect();
+        number += 1;
+        if way == 0 {
+            host.copy_send(number, &copies);
+            host.behind_copies(crate::queues::GRAPHICS);
+        } else {
+            assert!(host.heap_scatter_send(number, &copies, None));
+        }
+    }
+    let (_lease, list) = host.small_list().unwrap();
+    unsafe {
+        for (i, r) in into.iter().enumerate() {
+            list.CopyBufferRegion(&back, i as u64 * HEAP, r, 0, HEAP);
+        }
+        list.Close().unwrap();
+        graphics.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+    }
+    past(graphics);
+    FINISHED.store(number, Ordering::Release);
+    let [a, b] = [0, HEAP as usize].map(|at| unsafe { std::slice::from_raw_parts(read.add(at).cast_const(), HEAP as usize) });
+    assert!(a[..1 << 20].iter().any(|&b| b != 0));
+    let other: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).take(8).collect();
+    assert!(other.is_empty(), "both ways leave the same bytes, but at {other:x?}");
+
+    // A frame's worth: submissions of work sent well ahead of the card, small copies before each.
+    let mut frames = [Vec::new(), Vec::new(), Vec::new()];
+    for round in 0..40 {
+        for way in 0..3 {
+            let mut lists = Vec::new();
+            let began = std::time::Instant::now();
+            for part in 0..6u64 {
+                let copies: Vec<CopyUp<&ID3D12Resource>> = (0..420)
+                    .map(|i| {
+                        let at = (part * 420 + i) * 25_600;
+                        CopyUp { class: CopyClass::Heap, to: &into[0], from: &from, offset: at % (UP - 256) / 256 * 256, at, len: 256 }
+                    })
+                    .collect();
+                number += 1;
+                match way {
+                    0 => {}
+                    1 => {
+                        host.copy_send(number, &copies);
+                        host.behind_copies(crate::queues::GRAPHICS);
+                    }
+                    _ => assert!(host.heap_scatter_send(number, &copies, None)),
+                }
+                let (lease, list) = host.small_list().unwrap();
+                unsafe {
+                    for _ in 0..3 {
+                        list.CopyBufferRegion(&into[1], 0, &into[0], HEAP / 2, HEAP / 2);
+                        list.CopyBufferRegion(&into[1], HEAP / 2, &into[0], 0, HEAP / 2);
+                    }
+                    list.Close().unwrap();
+                    graphics.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+                }
+                lists.push((lease, list));
+            }
+            past(graphics);
+            if round > 5 {
+                frames[way].push(began.elapsed().as_secs_f64() * 1e3);
+            }
+            FINISHED.store(number, Ordering::Release);
+        }
+    }
+    let [bare, by_copy, by_scatter] = frames.map(|mut t| {
+        t.sort_by(f64::total_cmp);
+        t[t.len() / 2]
+    });
+    println!("six submissions of work: no copies {bare:.3} ms, copy queue {by_copy:.3} ms, scatter {by_scatter:.3} ms");
+    unsafe { host.device.GetDeviceRemovedReason() }.unwrap();
+}
+
+/// A lamp's shadow maps keep what shaders wrote to them, though the twin the shaders write has memory only meanwhile.
+#[test]
+#[ignore = "requires an isolated D3D12 test process with tiled resources"]
+fn a_twin_on_shared_pages_keeps_what_was_written() {
+    const SIDE: u32 = 512;
+    const SLICES: u32 = 3;
+    const BYTES: usize = (SIDE * SIDE * 2) as usize;
+    const UAV: u32 = 0x8;
+    // SAFETY: a test process of its own, before the switch is read.
+    unsafe { std::env::set_var("LARP_TWIN_PAGES", "1") };
+    let host = host().expect("a D3D12 device with enhanced barriers");
+    println!("D3D12 adapter: {}", adapter_name(host));
+    let _submission = host.submitted.lock().unwrap_or_else(|e| e.into_inner());
+    let held = || crate::sparse::held(crate::sparse::Class::DepthTwins);
+    let run = |list: &HostList| {
+        list.layouts_submitted();
+        crate::sparse::send(host);
+        finish_constant_copies(host, list, crate::queues::GRAPHICS);
+    };
+    let moved = |lamp: crate::object::This, before: u32, after: u32| {
+        let list = host.new_list().unwrap();
+        crate::barriers::title_transition(&list, lamp as usize, u32::MAX, before, after);
+        run(&list);
+        list
+    };
+    // Each slice filled with a pattern of its own, or read back, through a buffer.
+    let (up, up_at) = host.upload_buffer(Pool::Upload, BYTES as u64).unwrap();
+    let back = host.read_back_buffer(Pool::Diagnostics, BYTES as u64).unwrap();
+    let mut back_at = std::ptr::null_mut();
+    unsafe { back.Map(0, None, Some(&mut back_at)) }.unwrap();
+    let place = |buffer: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+        pResource: unsafe { std::mem::transmute_copy(buffer) },
+        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+            PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                Offset: 0,
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                    Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16_TYPELESS,
+                    Width: SIDE,
+                    Height: SIDE,
+                    Depth: 1,
+                    RowPitch: SIDE * 2,
+                },
+            },
+        },
+    };
+    let slice = |texture: &ID3D12Resource, n: u32| D3D12_TEXTURE_COPY_LOCATION {
+        pResource: unsafe { std::mem::transmute_copy(texture) },
+        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: n },
+    };
+    let pattern = |seed: u32, n: u32, i: usize| ((i as u32).wrapping_mul(2_654_435_761).wrapping_add(seed * 7 + n * 13_001) >> 16) as u16;
+    let around = |texture: &ID3D12Resource, rest: D3D12_RESOURCE_STATES, wanted: D3D12_RESOURCE_STATES, copy: &dyn Fn(&ID3D12GraphicsCommandList)| {
+        let list = host.new_list().unwrap();
+        unsafe {
+            list.list.ResourceBarrier(&[transition(texture, rest, wanted)]);
+            copy(&list.list);
+            list.list.ResourceBarrier(&[transition(texture, wanted, rest)]);
+        }
+        finish_constant_copies(host, &list, crate::queues::GRAPHICS);
+    };
+    let fill = |texture: &ID3D12Resource, seed: u32| {
+        for n in 0..SLICES {
+            for i in 0..BYTES / 2 {
+                unsafe { up_at.cast::<u16>().add(i).write(pattern(seed, n, i)) };
+            }
+            around(texture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST, &|list| unsafe {
+                list.CopyTextureRegion(&slice(texture, n), 0, 0, 0, &place(&up), None);
+            });
+        }
+    };
+    let holds = |texture: &ID3D12Resource, rest, seed: u32| {
+        (0..SLICES).all(|n| {
+            around(texture, rest, D3D12_RESOURCE_STATE_COPY_SOURCE, &|list| unsafe {
+                list.CopyTextureRegion(&place(&back), 0, 0, 0, &slice(texture, n), None);
+            });
+            let read = unsafe { std::slice::from_raw_parts(back_at.cast_const().cast::<u16>(), BYTES / 2) };
+            read.iter().enumerate().all(|(i, &v)| v == pattern(seed, n, i))
+        })
+    };
+    let idle = || {
+        crate::twinpages::give_back_all();
+        std::thread::sleep(Duration::from_millis(2_200));
+        run(&host.new_list().unwrap());
+    };
+    let lamps = [1u32, 2].map(|seed| {
+        let lamp = crate::resource::lamp_for_a_test([SIDE, SIDE, SLICES]);
+        let (depth, twin) = crate::resource::host_side(lamp).expect("a host texture");
+        let twin = twin.expect("a twin");
+        assert!(twin.pages().is_some(), "the twin has no memory of its own");
+        (seed, lamp, depth.texture.clone(), twin.colour.texture.clone())
+    });
+    assert_eq!(held(), 0, "nothing before the title writes");
+    const EACH: u64 = (SIDE * SIDE * 2 * SLICES) as u64;
+    for (seed, lamp, _, twin) in &lamps {
+        drop(moved(*lamp, 0, UAV));
+        fill(twin, *seed);
+        assert!(holds(twin, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, *seed));
+    }
+    assert_eq!(held(), 2 * EACH);
+    idle();
+    assert_eq!(held(), 2 * EACH, "for as long as the title may write");
+    for (_, lamp, ..) in &lamps {
+        drop(moved(*lamp, UAV, 0));
+    }
+    assert_eq!(held(), 2 * EACH, "the title may come back soon");
+    idle();
+    assert_eq!(held(), 0, "the memory is free");
+    for (seed, _, depth, _) in &lamps {
+        assert!(holds(depth, D3D12_RESOURCE_STATE_COMMON, *seed), "the shadow map has what was written");
+    }
+    // The other way round, so that they lie elsewhere than before.
+    for (_, lamp, ..) in lamps.iter().rev() {
+        drop(moved(*lamp, 0, UAV));
+    }
+    for (seed, _, _, twin) in &lamps {
+        assert!(holds(twin, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, *seed), "given back what it held");
+    }
+    fill(&lamps[0].3, 9);
+    for (_, lamp, ..) in &lamps {
+        drop(moved(*lamp, UAV, 0));
+    }
+    assert!(holds(&lamps[0].2, D3D12_RESOURCE_STATE_COMMON, 9) && holds(&lamps[1].2, D3D12_RESOURCE_STATE_COMMON, 2));
+    unsafe { host.device.GetDeviceRemovedReason() }.unwrap();
+    println!("twins on shared pages: {:?}", crate::twinpages::figures());
+}

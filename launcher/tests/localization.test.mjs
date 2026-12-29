@@ -1189,8 +1189,8 @@ test('Play: the first shader scan line is not shown as raw tool output', async (
 
 test('Updater: a failed download is not shown as a download in progress', async () => {
   // main.rs formats the context chain as "outer: cause" in its IPC reply.
-  const contexts = [...read('../src-tauri/src/updater.rs').matchAll(/\.context\("(Downloading [^"]+)"\)/g)].map(match => match[1])
-  assert.ok(contexts.includes('Downloading SHA256SUMS.txt'))
+  assert.ok(read('../src-tauri/src/updater.rs').includes('format!("Downloading {asset_name}")'))
+  const contexts = ['Downloading ProjectVice-0.1.8.zip']
   const cause = 'error sending request for url (https://example.invalid/file)'
   for (const code of languages) {
     await setLanguage(code, null)
@@ -1219,7 +1219,8 @@ function updaterProgress() {
   const lines = [...updater.matchAll(/emit_progress\(\s*app,\s*"(\w+)",\s*(?:format!\(\s*)?"([^"]+)"/g)]
     .map(([, stage, message]) => ({ stage, message }))
   assert.equal(lines.length, [...updater.matchAll(/emit_progress\(\s*app\s*,/g)].length, 'unrecognized updater progress line')
-  for (const stage of ['checking', 'downloading', 'verifying', 'installing', 'restarting']) {
+  // (The page itself says the first one, `checking`.)
+  for (const stage of ['downloading', 'verifying', 'installing', 'restarting']) {
     assert.ok(lines.some(line => line.stage === stage), 'no ' + stage + ' line found in updater.rs')
   }
   return lines

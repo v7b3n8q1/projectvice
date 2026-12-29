@@ -89,34 +89,57 @@ fn list() {
 const SLOW_MS: f64 = 5.0;
 /// Reports in a row (five seconds each) before the card is looked at.
 const SLOW_REPORTS: u32 = 2;
-/// Reports between two looks, and the most once looks find nothing.
-const REST: u32 = 12;
-const MOST_REST: u32 = 60;
+/// Reports to the next look, by the looks since the rate was last well: soon at first, then ever more seldom.
+const RESTS: [u32; 5] = [4, 4, 12, 24, 60];
+/// What the layer leaves of the card from each of those looks on, in MB (`crate::cardmem::hold_back`). The first only
+/// brings back what is away. Still slow after it: the system has no room to put the rest back, so the layer makes some
+/// with the far textures. Still slow after minutes of that: it was not the memory, and they are let be.
+const HOLDS: [u64; 5] = [0, 512, 1024, 1024, 0];
+/// The layer's own work under which a report is a good one, and how many in a row (half a minute) give a step back.
+const WELL_MS: f64 = 3.0;
+const WELL_REPORTS: u32 = 6;
+const GIVEN_BACK_MB: u64 = 256;
 
 /// Says when to look for memory off the card, from the reports of the frames.
 struct Watch {
     slow: u32,
+    well: u32,
     rest: u32,
-    pause: u32,
+    looks: usize,
+    /// What is held back now, in MB.
+    held: u64,
 }
 
 impl Watch {
-    const NEW: Watch = Watch { slow: 0, rest: 0, pause: REST };
+    const NEW: Watch = Watch { slow: 0, well: 0, rest: 0, looks: 0, held: 0 };
 
+    /// Whether to look now.
     fn report(&mut self, own_ms: f64, draws: f64) -> bool {
         self.rest = self.rest.saturating_sub(1);
         // A menu or a load says nothing.
-        self.slow = if draws >= 1000.0 && own_ms >= SLOW_MS { self.slow + 1 } else { 0 };
+        if draws < 1000.0 {
+            self.slow = 0;
+            return false;
+        }
+        self.slow = if own_ms >= SLOW_MS { self.slow + 1 } else { 0 };
+        self.well = if own_ms < WELL_MS { self.well + 1 } else { 0 };
+        if self.well >= WELL_REPORTS {
+            (self.well, self.looks) = (0, 0);
+            self.held = self.held.saturating_sub(GIVEN_BACK_MB);
+        }
         if self.slow < SLOW_REPORTS || self.rest > 0 {
             return false;
         }
-        (self.slow, self.rest) = (0, self.pause);
+        let at = self.looks.min(RESTS.len() - 1);
+        (self.slow, self.looks, self.rest) = (0, self.looks + 1, RESTS[at]);
+        self.held = if at == 0 { self.held } else { HOLDS[at] };
         true
     }
 
-    fn looked(&mut self, brought_back: bool) {
-        self.pause = if brought_back { REST } else { (self.pause * 2).min(MOST_REST) };
-        self.rest = self.pause;
+    /// The queues did not come to rest, nothing was moved: this look does not count, and the next comes soon.
+    fn put_off(&mut self) {
+        self.looks = self.looks.saturating_sub(1);
+        self.rest = 1;
     }
 }
 
@@ -125,8 +148,19 @@ static DUE: AtomicBool = AtomicBool::new(false);
 
 /// Told at every report of the frames: the layer's own work on the card and the draws, a frame.
 pub(crate) fn watch(own_ms: f64, draws: f64) {
-    if repairs() && WATCH.lock().unwrap_or_else(|e| e.into_inner()).report(own_ms, draws) {
-        tracing::info!(own_ms, "vram repair: the frames read memory that is off the card; looking for it");
+    if !repairs() {
+        return;
+    }
+    let (look, looks, held) = {
+        let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
+        (w.report(own_ms, draws), w.looks, w.held)
+    };
+    let before = crate::cardmem::hold_back(held << 20) >> 20;
+    if before != held {
+        tracing::info!(own_ms, held_mb = held, before_mb = before, "vram repair: room left on the card for what the system moved off it");
+    }
+    if look {
+        tracing::info!(own_ms, look = looks, "vram repair: the frames read memory that is off the card; looking for it");
         DUE.store(true, Relaxed);
     }
 }
@@ -529,6 +563,8 @@ fn pass(g: &mut Gear) {
     let mut all: BTreeMap<String, [u64; 2]> = BTreeMap::new();
     let mut slow = Vec::new();
     let mut off: Vec<(u64, String, ID3D12Pageable)> = Vec::new();
+    // What cannot be copied out of (depth and shadow textures, some 330 MB) and so is never seen to be away.
+    let mut unseen: Vec<(u64, String, ID3D12Pageable)> = Vec::new();
     let mut speeds: Vec<f64> = Vec::new();
     for batch in from.chunks(BATCH) {
         let list: Vec<ID3D12Resource> = batch.iter().map(|b| b.2.clone()).collect();
@@ -545,6 +581,11 @@ fn pass(g: &mut Gear) {
                 let u = away.entry(format!("{short} not measured")).or_default();
                 u[0] += 1;
                 u[1] += bytes;
+                if let Some(whole) = whole
+                    && *bytes >= 256 << 10
+                {
+                    unseen.push((*bytes, short, whole.clone()));
+                }
                 continue;
             }
             speeds.push(s);
@@ -572,8 +613,11 @@ fn pass(g: &mut Gear) {
         }
     }
     if repairs() {
-        let back = repair(off);
-        WATCH.lock().unwrap_or_else(|e| e.into_inner()).looked(back);
+        speeds.sort_by(f64::total_cmp);
+        let half = speeds.get(speeds.len() / 2).copied().unwrap_or(0.0);
+        if !repair(off, unseen, half) {
+            WATCH.lock().unwrap_or_else(|e| e.into_inner()).put_off();
+        }
     }
     if !told() {
         return;
@@ -607,48 +651,61 @@ fn pass(g: &mut Gear) {
 
 /// The order memory off the card is brought back in: what every frame reads first, streamed textures last.
 fn rank(class: &str) -> usize {
-    ["FedHeap", "Bind", "AliasPool", "CardTilesFixed", "Copies", "Card heap", "Textures", "CardGeometryTiles"]
+    ["Upscaler", "FedHeap", "Bind", "AliasPool", "CardTilesFixed", "Copies", "Card heap", "Textures", "CardTextureTiles", "CardGeometryTiles"]
         .iter()
         .position(|k| class.starts_with(k))
         .unwrap_or(usize::MAX)
 }
 
-/// Brings what lies off the card back while there is room under the system's budget.
-/// Whether any came back. Only what the layer's own lists use: frame generation's queue is not one [`crate::residency::bring_back`] waits for.
-fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>) -> bool {
-    /// Less than this off the card is not worth the pause.
-    const WORTH: u64 = 24 << 20;
-    /// Left free under the budget.
-    const SPARE: u64 = 96 << 20;
-    off.retain(|o| !["FrameGen", "Sharpen", "Diagnostics"].iter().any(|k| o.1.starts_with(k)));
-    let all: u64 = off.iter().map(|o| o.0).sum();
-    let Some([budget, used, _, shared]) = crate::host::host().and_then(|h| h.video_memory()) else { return false };
-    if all < WORTH {
-        tracing::info!(off_card_mb = all >> 20, used_mb = used >> 20, budget_mb = budget >> 20, "vram repair: too little of ours is off the card to be the cause");
-        return false;
-    }
-    let mut room = budget.saturating_sub(used).saturating_sub(SPARE);
+/// What frame generation and the sharpener use: on queues [`crate::residency::bring_back`] does not wait for.
+fn left_alone(class: &str) -> bool {
+    ["FrameGen", "Sharpen", "Diagnostics"].iter().any(|k| class.starts_with(k))
+}
+
+/// Of `off` (what lies off the card), in the order of [`rank`], what `room` takes: the objects and their bytes by class.
+fn chosen<T>(mut off: Vec<(u64, String, T)>, mut room: u64) -> (Vec<T>, BTreeMap<String, u64>) {
     off.sort_by_key(|o| rank(&o.1));
-    let mut back = Vec::new();
-    let mut bytes = 0;
-    let mut by: BTreeMap<String, u64> = BTreeMap::new();
+    let (mut back, mut by) = (Vec::new(), BTreeMap::new());
     for (size, class, object) in off {
         if size <= room {
             room -= size;
-            bytes += size;
-            *by.entry(class).or_default() += size >> 20;
+            *by.entry(class).or_default() += size;
             back.push(object);
         }
     }
-    let took = if bytes >= WORTH { crate::residency::bring_back(&back) } else { None };
+    (back, by)
+}
+
+/// Brings what lies off the card back while there is room, under the system's budget or over it where the card itself
+/// has some free ([`crate::cardfree`]), and with it `unseen`, which may
+/// lie there too: what is on the card is only told so again, which moves nothing. `half`: the middle of the speeds
+/// read, MB/s; low, the card itself is slow and not the memory's place. `false`: the queues did not come to rest.
+fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>, mut unseen: Vec<(u64, String, ID3D12Pageable)>, half: f64) -> bool {
+    /// Left free under the budget.
+    const SPARE: u64 = 96 << 20;
+    off.retain(|o| !left_alone(&o.1));
+    unseen.retain(|o| !left_alone(&o.1));
+    let all: u64 = off.iter().map(|o| o.0).sum();
+    let unseen_bytes: u64 = unseen.iter().map(|o| o.0).sum();
+    let Some([budget, used, _, shared]) = crate::host::host().and_then(|h| h.video_memory()) else { return true };
+    let (room, free) = crate::cardfree::room(budget, used, SPARE);
+    let (found, by) = chosen(off, room);
+    let by: BTreeMap<String, u64> = by.into_iter().map(|(k, b)| (k, b >> 20)).collect();
+    let mut back: Vec<ID3D12Pageable> = unseen.into_iter().map(|o| o.2).collect();
+    back.extend(found);
+    let took = if back.is_empty() { Some(Duration::ZERO) } else { crate::residency::bring_back(&back) };
     tracing::info!(
         off_card_mb = all >> 20,
-        chosen_mb = bytes >> 20,
+        chosen_mb = by.values().sum::<u64>(),
+        unseen_mb = unseen_bytes >> 20,
         objects = back.len(),
         took_ms = ?took.map(|t| t.as_millis()),
         used_mb = used >> 20,
         budget_mb = budget >> 20,
+        room_mb = room >> 20,
+        card_free_mb = ?free.map(|f| f >> 20),
         shared_mb = shared >> 20,
+        half_mb_s = half.round(),
         "vram repair: {by:?}"
     );
     took.is_some()
@@ -699,20 +756,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_looks_when_the_frames_stay_slow_and_not_too_often() {
+    fn it_looks_when_the_frames_stay_slow_and_ever_more_seldom() {
         let mut w = Watch::NEW;
         // The user's play of 2026-12-27: fine, then down for good.
         assert!(![0.4, 0.8, 2.1, 1.1, 0.4, 1.5, 2.4].iter().any(|ms| w.report(*ms, 5000.0)));
         assert!(!w.report(7.2, 5000.0) && w.report(9.0, 5000.0));
-        // Nothing found: half as often, down to every five minutes.
-        w.looked(false);
         let next = |w: &mut Watch| (1..200).find(|_| w.report(9.0, 5000.0)).unwrap();
-        assert_eq!(next(&mut w), 24);
-        w.looked(false);
-        w.looked(false);
-        assert_eq!(next(&mut w), 60);
-        w.looked(true);
-        assert_eq!(next(&mut w), 12);
+        assert_eq!([(); 6].map(|()| next(&mut w)), [4, 4, 12, 24, 60, 60]);
+        // Queues that did not rest: soon again, and not counted.
+        let looks = w.looks;
+        w.put_off();
+        assert_eq!((next(&mut w), w.looks), (2, looks));
+    }
+
+    #[test]
+    fn it_leaves_room_while_slow_and_gives_it_back_when_well() {
+        let mut w = Watch::NEW;
+        let mut held = Vec::new();
+        for _ in 0..60 {
+            if w.report(12.0, 5000.0) {
+                held.push(w.held);
+            }
+        }
+        // Minutes of it did not help: the textures are whole again.
+        assert_eq!(held, [0, 512, 1024, 1024, 0]);
+        let mut w = Watch::NEW;
+        (0..8).for_each(|_| _ = w.report(12.0, 5000.0));
+        assert_eq!((w.looks, w.held), (2, 512));
+        // Between slow and well nothing changes, nor in a menu.
+        (0..20).for_each(|_| _ = w.report(4.0, 5000.0));
+        (0..20).for_each(|_| _ = w.report(0.0, 90.0));
+        assert_eq!(w.held, 512);
+        let given: Vec<u64> = (0..12).map(|_| (w.report(1.0, 5000.0), w.held).1).collect();
+        assert_eq!((given[4], given[5], given[11], w.looks), (512, 256, 0, 0));
+    }
+
+    #[test]
+    fn what_fits_comes_back_in_order() {
+        let off = vec![(300, "Streamed heap".to_owned(), 1), (200, "Copies".to_owned(), 2), (500, "FedHeap heap".to_owned(), 3)];
+        let (back, by) = chosen(off, 720);
+        assert_eq!(back, [3, 2]);
+        assert_eq!(by.values().sum::<u64>(), 700);
+        assert!(left_alone("FrameGen") && !left_alone("Textures"));
     }
 
     #[test]
@@ -725,5 +810,6 @@ mod tests {
     #[test]
     fn what_every_frame_reads_comes_back_first() {
         assert!(rank("FedHeap heap") < rank("Copies") && rank("Copies") < rank("Streamed heap"));
+        assert!(rank("Upscaler heap") < rank("FedHeap heap") && !left_alone("Upscaler"));
     }
 }

@@ -1,41 +1,77 @@
-# ProjectVice
+<p align="center">
+  <img src="projectvice/baner.png" alt="ProjectVice: tuned for Radeon RX 6000 with 8 GB" width="100%">
+</p>
 
-Windows x64 compatibility and translation runtime for the Xbox Series (GDK) version of the game (1.0.2.1), tuned for Radeon RX 6000 cards with 8 GB. By zariusz.
+<p align="center">
+  <b>Runs the Xbox Series (GDK) version of the game, 1.0.2.1, on Windows. Made with an RX 6600 in mind.</b>
+</p>
 
-Downloads, in Releases: **ProjectVice-setup.exe** (installer) | **ProjectVice-<version>.zip** (portable). Release notes: CHANGELOG.md.
+<p align="center">
+  <a href="https://github.com/v7b3n8q1/projectvice/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">What is new</a> &nbsp;·&nbsp;
+  <a href="#getting-started">Getting started</a> &nbsp;·&nbsp;
+  <a href="#something-is-wrong">Something is wrong</a>
+</p>
 
-**No game files or game assets are included.** You must supply your own legally owned copy. Not affiliated with the game's publisher.
+> [!IMPORTANT]
+> **No game files are included.** You need your own legally owned copy. ProjectVice is not affiliated with the game's publisher.
 
-## Installation
+## New in 0.2.0
 
-Run `ProjectVice-setup.exe`, or extract the ZIP to a new folder on an NTFS drive (not the game's folder, not Program Files). Then open `ProjectVice-Launcher.exe`.
+- **Much better inside apartments.** The same ray tracing objects were built over again in every frame. On an RX 6600 that took 10 to 28 ms of each frame, now about 2 ms.
+- **The launcher updates itself.** It asks first, keeps your settings and saves, and can undo the last update.
+- **Less video memory** taken by the shadows of lamps on RX 6000 cards with 8 GB.
+- **Fewer crashes** in scripts and missions, and more is done to recover after video memory has been full.
 
-1. Choose the folder with the game files you legally own.
-2. Open **Settings > Graphics** and select **Match my PC**. It picks settings for your card, memory and processor.
-3. Press **Play**. The first start prepares shaders and takes up to about 40 minutes.
+Still open: when 8 GB of video memory is full to the brim, the rate can fall for a while, until the memory is brought back.
 
-In the game: **F9** frame rate, **F10** settings.
+Coming from 0.1.6 or 0.1.7 beta? This is the last version to download by hand.
 
-## Requirements
+## What it has
 
-- Radeon RX 6000 or newer, or GeForce RTX, with 8 GB of video memory. **Tested on a Radeon RX 6600 only.**
-- A processor with AVX2, 16 GB of RAM, an SSD with about 15 GB free.
-- Windows 10 or 11 and a current graphics driver.
+| | |
+|---|---|
+| **For RX 6000 with 8 GB** | Memory options that turn on by themselves, less memory for ray tracing and shadows, clarity sharpening |
+| **Match my PC** | Picks the settings for your card, memory, processor and screen in one click |
+| **Launcher** | Players with their own saves, achievements, play time, themes, 14 languages |
+| **In the game** | F9 frame rate counter, F10 settings |
+| **Picture** | FSR and XeSS upscaling, frame generation, any resolution stretched to the full screen |
 
-## What is new here
+## Getting started
 
-- Own launcher with players (each with saves of their own), achievements and play time, F9 counter and F10 menu.
-- **Match my PC**: settings picked for the computer.
-- Radeon RX 6000: a smaller layout of the card's memory, memory priorities left to Windows, clarity sharpening.
-- Any resolution, stretched to the full screen, with the HUD in its right proportions.
-- A choice of when textures may blur as video memory fills.
-- No automatic updates.
+1. Download **ProjectVice-setup.exe** and run it. Or take the ZIP and unpack it to a new folder, not the game's folder and not Program Files.
+2. Open **ProjectVice-Launcher.exe** and choose the folder with your game files.
+3. Go to **Settings > Graphics** and click **Match my PC**.
+4. Press **Play**. The first start prepares shaders and can take up to about 40 minutes. Later starts are much faster.
 
-## Source
+**Updating by hand:** install over the old version, or unpack the ZIP over the old folder. Settings and saves stay.
 
-The root workspace contains the runtime: the program is in `apps/larp`, its parts are in `crates`. The desktop launcher is in `launcher`, the installer and release scripts are in `projectvice`. The sources of the shaders in `shader-replace` are in `shaders/vodka-0.8.1`.
+## What you need
 
-Building needs Rust, Node.js with pnpm, Visual Studio Build Tools and the Windows SDK:
+| | |
+|---|---|
+| **Graphics card** | Radeon RX 6000 or newer, or GeForce RTX, with 8 GB |
+| **Processor** | One with AVX2 |
+| **Memory** | 16 GB |
+| **Disk** | An SSD with about 15 GB free, NTFS |
+| **System** | Windows 10 or 11 with a current graphics driver |
+
+Developed and tested on a Radeon RX 6600 with a Ryzen 5 5600. Other cards may work, but are not tested by me.
+
+## Something is wrong
+
+- **The rate falls and stays down:** video memory is probably full. Wait half a minute, then restart Windows if it has been running for days, and close other programs that use the card. If that is not enough, lower the texture detail or the draw distance, or use a lower frame generation multiplier.
+- **Objects are missing in reflections or shadows:** add `LARP_RT_REBUILD_SAME` = `1` to the custom variables in the launcher.
+- **Shadows of lamps flicker:** add `LARP_TWIN_PAGES` = `0`.
+- **A new version is worse for you:** click the version number in the launcher, then **Undo the last update**.
+
+When you report a problem, say which card and version you have, and attach `logs\launcher.log`.
+
+## Building from source
+
+The program is in `apps/larp` and its parts in `crates`, the launcher in `launcher`, the installer and release scripts in `projectvice`. The sources of the replacement shaders are in `shaders/vodka-0.8.1`.
+
+You need Rust, Node.js with pnpm, Visual Studio Build Tools and the Windows SDK.
 
 ```
 cargo build --release -p larp
@@ -44,10 +80,8 @@ pnpm install
 pnpm tauri build --no-bundle
 ```
 
-## Credits
+## Credits and licence
 
-Based on **vodka-rdna**.
+By zariusz. Based on **vodka-rdna**. What comes from other projects is named in the source files and in the [change log](CHANGELOG.md).
 
-## Licence
-
-GPL-3.0, see LICENSE.
+GPL-3.0, see [LICENSE](LICENSE).

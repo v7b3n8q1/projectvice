@@ -7,7 +7,7 @@ import { launcherScript, statements } from './launcher-source.mjs'
 
 // Run the actual event handlers without booting Tauri, making network calls,
 // opening native dialogs, or starting a process. Replace only their host APIs.
-const names = ['drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate', 'dismissUpdate', 'guardRepeat', 'updateBusy', 'showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
+const names = ['drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate', 'dismissUpdate', 'guardRepeat', 'updateBusy', 'showPreviousVersions', 'installUpdate', 'replaceVersion', 'undoUpdate', 'putOff', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
   'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
@@ -334,4 +334,54 @@ test('Later survives reload only for that release and manual checks always give 
   s.requests.at(-1).reject('offline')
   await offline
   assert.equal(result.textContent, 'offline')
+})
+
+test('a newer version is asked about once at start, never over another window or a first run', async () => {
+  const start = async change => {
+    const s = fixture()
+    s.localStorage = { getItem: () => null, setItem() {} }
+    Object.assign(s, change)
+    const check = s.checkForUpdates(false)
+    s.requests.at(-1).resolve({ updateAvailable: true, latestVersion: '0.7.2', currentVersion: '0.7.1', notes: 'x', releaseName: 'x' })
+    await check
+    return s
+  }
+  const s = await start({})
+  assert.match(s.dialog.innerHTML, /Later[^]*Update & Restart/)
+  assert.match(s.dialog.innerHTML, /you can undo the update/)
+  s.dialog.cancel.onclick()
+  assert.equal(s.dismissedVersion, '0.7.2')
+  assert.equal(s.requests.length, 1, 'nothing is installed')
+  assert.ok(!(await start({ firstRunPending: true })).dialog)
+  assert.ok(!(await start({ process: { active: true } })).dialog)
+  const other = {}
+  assert.equal((await start({ dialog: other })).dialog, other)
+  const none = fixture()
+  const check = none.checkForUpdates(false)
+  none.requests.at(-1).resolve({ updateAvailable: false, latestVersion: '0.7.1' })
+  await check
+  assert.ok(!none.dialog)
+})
+
+test('undo asks first, then puts the kept version back and does not offer the newer one again', async () => {
+  const s = fixture()
+  const saved = new Map()
+  s.localStorage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) }
+  s.boot = { appVersion: '0.7.2' }
+  await s.undoUpdate()
+  assert.equal(s.requests.length, 0, 'nothing kept')
+  s.updateBackup = '0.7.1'
+  s.confirmAction = async () => false
+  await s.undoUpdate()
+  assert.equal(s.requests.length, 0)
+  s.confirmAction = async heading => { assert.match(heading, /0\.7\.1/); return true }
+  const undo = s.undoUpdate()
+  await tick()
+  assert.equal(s.requests[0].command, 'undo_update')
+  assert.equal(s.requests[0].args.larpExe, core)
+  assert.equal(saved.get('vodka.updateLater'), '0.7.2')
+  s.requests[0].reject('in use')
+  await undo
+  assert.equal(s.updateInstalling, false)
+  assert.deepEqual(s.notices, ['in use'])
 })

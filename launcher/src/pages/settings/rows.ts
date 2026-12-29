@@ -153,7 +153,8 @@ export function renderSection(section: Section, filtering: boolean): string {
         ${state.boot.platform?.updateMode === 'manual'
           ? `<button class="btn" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>`
           : `<button class="btn" data-action="check-update">${icons.refresh}${tx('Check for updates')}</button>
-            <button class="btn" data-action="previous-versions">${icons.revert}${tx('Other versions')}</button>`}
+            <button class="btn" data-action="previous-versions">${icons.revert}${tx('Other versions')}</button>
+            <button class="btn" data-action="undo-update"${state.updateBackup ? '' : ' hidden'}>${icons.revert}${tx('Undo the last update')}</button>`}
       </div>`
     case 'experimental': {
       const count = experimentalOverrides().length

@@ -2092,6 +2092,7 @@ fn create() -> windows::core::Result<Host> {
                 .and_then(|a| a.GetDesc1().ok())
                 .is_some_and(|d| larp_shader::emit::rdna2_device(d.DeviceId));
         larp_shader::emit::set_host_rdna2(rdna2);
+        crate::libmem::watch(&device);
         // An RX 9000 card (RDNA 4): fast float math stays on there by default (#58, #65).
         let rdna4 = amd
             && adapter
@@ -2285,6 +2286,9 @@ pub(crate) struct HostList {
     /// The twins of depth textures the list's commands name
     /// ([`HostList::holds_twin`]), by twin.
     twins: Mutex<FastMap<usize, std::sync::Arc<crate::resource::Twin>>>,
+    /// What the list's barriers say of twins on shared pages, applied as it
+    /// is submitted ([`HostList::layouts_submitted`]; `crate::twinpages`).
+    twin_entries: Mutex<Vec<(std::sync::Arc<crate::twinpages::Pages>, [u32; 6], crate::twinpages::Entry)>>,
     /// The pass that draws a depth plane's twin into the plane was
     /// recorded and left the list with its own heap, graphics root
     /// signature, pipeline, target, viewport, scissor and topology
@@ -7431,6 +7435,7 @@ impl Host {
                 entries: Mutex::default(),
                 away: Mutex::default(),
                 twins: Mutex::default(),
+                twin_entries: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
@@ -12069,6 +12074,7 @@ impl HostList {
         }
         if dirty & DIRTY_TWINS != 0 {
             self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.twin_entries.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
         self.pass_state.store(false, Ordering::Relaxed);
         if dirty & DIRTY_PIPELINES != 0 {
@@ -12399,6 +12405,11 @@ impl HostList {
         for (copy, sub, layout) in self.entries.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             copy.stated(*sub, *layout);
         }
+        if self.has_dirty(DIRTY_TWINS) {
+            for (pages, sub, entry) in self.twin_entries.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                pages.moves(*sub, *entry);
+            }
+        }
     }
 
     /// The host layout of flattened subresource `subresource` of `copy` at
@@ -12492,7 +12503,32 @@ impl HostList {
     /// a copy): held until the list is reset, whatever the title releases.
     pub(crate) fn holds_twin(&self, twin: &std::sync::Arc<crate::resource::Twin>) {
         self.mark_dirty(DIRTY_TWINS);
-        self.twins.lock().unwrap_or_else(|e| e.into_inner()).entry(std::sync::Arc::as_ptr(twin) as usize).or_insert_with(|| twin.clone());
+        let new = {
+            let mut twins = self.twins.lock().unwrap_or_else(|e| e.into_inner());
+            let at = std::sync::Arc::as_ptr(twin) as usize;
+            !twins.contains_key(&at) && twins.insert(at, twin.clone()).is_none()
+        };
+        // Mapped before the list runs, and until it is reset.
+        if new && let Some(held) = twin.pages().and_then(|pages| pages.for_a_list()) {
+            self.hold(Box::new(held));
+        }
+    }
+
+    /// A barrier of the list's takes a depth texture whose twin is on shared
+    /// pages into unordered access or out of it: `held` until the list is
+    /// reset, `entry` for when it is submitted.
+    pub(crate) fn twin_moves(
+        &self,
+        pages: std::sync::Arc<crate::twinpages::Pages>,
+        sub: [u32; 6],
+        entry: crate::twinpages::Entry,
+        held: Option<std::sync::Arc<crate::sparse::Span>>,
+    ) {
+        self.mark_dirty(DIRTY_TWINS);
+        if let Some(held) = held {
+            self.hold(Box::new(held));
+        }
+        self.twin_entries.lock().unwrap_or_else(|e| e.into_inner()).push((pages, sub, entry));
     }
 
     /// Records the copy of the subresources `sub` of depth texture `depth`
@@ -16096,6 +16132,13 @@ impl Host {
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
             .map_or(0, |d| d.DedicatedVideoMemory as u64)
+    }
+
+    /// The card's own memory, and the two halves of the number the system knows it by.
+    pub(crate) fn adapter_and_luid(&self) -> Option<(u64, i32, u32)> {
+        // SAFETY: a plain query.
+        let d = unsafe { self.adapter.as_ref()?.GetDesc1() }.ok()?;
+        Some((d.DedicatedVideoMemory as u64, d.AdapterLuid.HighPart, d.AdapterLuid.LowPart))
     }
 
     /// Both of the system's memory groups for this process, in bytes: for

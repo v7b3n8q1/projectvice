@@ -16,11 +16,12 @@ use zip::ZipArchive;
 
 use crate::config::Config;
 
-// vodka-rdna: updates come from this fork's own releases only, never from
-// skuza-oss/vodka, whose builds do not run on AMD cards.
-pub const REPO: &str = "VGLALALA/vodka-rdna";
+/// Updates come from ProjectVice's own releases only.
+pub const REPO: &str = "v7b3n8q1/projectvice";
+/// The neural rendering library is vodka-rdna's.
+const NR_REPO: &str = "VGLALALA/vodka-rdna";
 
-/// Where releases are published: this fork's GitHub releases.
+/// Where releases are published: GitHub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     GitHub,
@@ -39,11 +40,25 @@ impl Source {
         }
     }
 }
-pub const ASSET_NAME: &str = "vodka-rdna-win64.zip";
-/// The neural rendering library (`nr/vodka_nr.dll`), published beside the main
-/// archive; refreshed by an update only where its folder is installed.
+
+/// The program's archive in the release of `version` (its source is `ProjectVice-<version>-source.zip`).
+fn asset_name(version: &str) -> String {
+    format!("ProjectVice-{version}.zip")
+}
+
+/// The folder every file of that archive lies in.
+const ARCHIVE_FOLDER: &str = "ProjectVice";
+/// What the last update replaced, beside the programs: [`undo_and_restart`] puts it back.
+const BACKUP: &str = "update-backup";
+const BACKUP_LIST: &str = "backup.json";
+const LAUNCHER: &str = "ProjectVice-Launcher.exe";
+const CORE: &str = "ProjectVice.exe";
+/// Libraries this launcher may itself have loaded: moved aside where they cannot be written over.
+const LOADED: [&str; 4] = ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "SDL3.dll"];
+
+/// The neural rendering library (`nr/vodka_nr.dll`), installed from System.
 pub const NR_ASSET_NAME: &str = "vodka-nr-win64.zip";
-pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
+const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
@@ -61,7 +76,13 @@ pub struct UpdateInfo {
     pub notes: String,
     pub asset_url: Option<String>,
     pub asset_size: Option<u64>,
-    pub checksums_url: Option<String>,
+    /// The archive's SHA-256 as GitHub took it when it was uploaded.
+    #[serde(skip)]
+    sha256: Option<String>,
+    #[serde(skip)]
+    checksums_url: Option<String>,
+    /// A test release: offered only to those who run one.
+    pub prerelease: bool,
     /// Which release host this came from ("GitHub").
     pub source: String,
     #[serde(skip)]
@@ -87,6 +108,10 @@ struct GitHubRelease {
     #[serde(default)]
     html_url: String,
     #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
     assets: Vec<GitHubAsset>,
 }
 
@@ -96,6 +121,14 @@ struct GitHubAsset {
     browser_download_url: String,
     #[serde(default)]
     size: u64,
+    /// `sha256:<hex>`.
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+fn sha256_of(digest: Option<&str>) -> Option<String> {
+    let hash = digest?.trim().strip_prefix("sha256:")?;
+    (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -241,6 +274,9 @@ pub fn cleanup_old_launcher() {
     if staged.is_file() {
         let _ = fs::remove_file(&staged);
     }
+    for name in LOADED {
+        let _ = fs::remove_file(append_suffix(&exe.with_file_name(name), ".old"));
+    }
 }
 
 fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -249,18 +285,25 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// The newest vodka-rdna release on GitHub (no mirror: it carries VODKA's builds).
+/// The newest ProjectVice release on GitHub.
 pub fn check() -> Result<UpdateInfo> {
-    check_source(Source::GitHub)
+    fetch_releases(REPO, "?per_page=30")
+        .and_then(|releases| newest(releases, CURRENT_VERSION))
         .map_err(|github| anyhow!("Could not check for updates. GitHub: {github:#}"))
 }
 
-fn check_source(source: Source) -> Result<UpdateInfo> {
-    let release = fetch_releases(source, "?per_page=1")?
+/// The newest release that can be installed. Test releases are for those who run one.
+fn newest(releases: Vec<GitHubRelease>, current: &str) -> Result<UpdateInfo> {
+    let testing = parse_semver(current).is_some_and(|v| !v.pre.is_empty());
+    releases
         .into_iter()
-        .next()
-        .context("vodka-rdna has no release yet")?;
-    Ok(release_info(source, release))
+        .filter(|release| !release.draft)
+        .map(|release| release_info(release, current))
+        .filter(|info| info.sha256.is_some() && (testing || !info.prerelease))
+        .filter_map(|info| parse_semver(&info.latest_version).map(|v| (v, info)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, info)| info)
+        .context("there is no release to install yet")
 }
 
 fn fetch_json(source: Source, url: &str) -> Result<String> {
@@ -283,16 +326,16 @@ fn fetch_json(source: Source, url: &str) -> Result<String> {
         .with_context(|| format!("Reading the {name} release response"))
 }
 
-fn fetch_releases(source: Source, query: &str) -> Result<Vec<GitHubRelease>> {
+fn fetch_releases(repo: &str, query: &str) -> Result<Vec<GitHubRelease>> {
     let body = fetch_json(
-        source,
-        &format!("https://api.github.com/repos/{REPO}/releases{query}"),
+        Source::GitHub,
+        &format!("https://api.github.com/repos/{repo}/releases{query}"),
     )?;
-    serde_json::from_str::<Vec<GitHubRelease>>(&body)
-        .with_context(|| format!("Parsing the {} release list", source.name()))
+    serde_json::from_str::<Vec<GitHubRelease>>(&body).context("Parsing the GitHub release list")
 }
 
-fn release_info(source: Source, release: GitHubRelease) -> UpdateInfo {
+fn release_info(release: GitHubRelease, current: &str) -> UpdateInfo {
+    let source = Source::GitHub;
     let latest_version = release
         .tag_name
         .trim()
@@ -304,12 +347,14 @@ fn release_info(source: Source, release: GitHubRelease) -> UpdateInfo {
             .iter()
             .find(|a| a.name.eq_ignore_ascii_case(name))
     };
-    let asset = find(ASSET_NAME);
+    let asset = find(&asset_name(&latest_version));
     let checksums = find(CHECKSUMS_NAME);
     let nr = find(NR_ASSET_NAME).map(|a| a.browser_download_url.clone());
-    let update_available = is_newer(CURRENT_VERSION, &latest_version) && asset.is_some();
+    let sha256 = asset.and_then(|a| sha256_of(a.digest.as_deref()));
+    let update_available = is_newer(current, &latest_version) && sha256.is_some();
+    let prerelease = release.prerelease || parse_semver(&latest_version).is_some_and(|v| !v.pre.is_empty());
     UpdateInfo {
-        current_version: CURRENT_VERSION.to_owned(),
+        current_version: current.to_owned(),
         latest_version,
         update_available,
         release_name: if release.name.trim().is_empty() {
@@ -325,7 +370,9 @@ fn release_info(source: Source, release: GitHubRelease) -> UpdateInfo {
         notes: release.body.clone(),
         asset_url: asset.map(|a| a.browser_download_url.clone()),
         asset_size: asset.map(|a| a.size),
+        sha256,
         checksums_url: checksums.map(|a| a.browser_download_url.clone()),
+        prerelease,
         source: source.name().to_owned(),
         nr_url: nr,
     }
@@ -335,17 +382,17 @@ fn release_info(source: Source, release: GitHubRelease) -> UpdateInfo {
 /// checksums of the release of this version, else of the newest release
 /// that has one. (tag, archive URL, checksums URL)
 pub(crate) fn nr_package() -> Result<(String, String, String)> {
-    let releases = fetch_releases(Source::GitHub, "?per_page=20")?;
+    let releases = fetch_releases(NR_REPO, "?per_page=20")?;
     let infos: Vec<UpdateInfo> = releases
         .into_iter()
-        .map(|release| release_info(Source::GitHub, release))
+        .map(|release| release_info(release, CURRENT_VERSION))
         .filter(|info| info.nr_url.is_some() && info.checksums_url.is_some())
         .collect();
     let info = infos
         .iter()
         .find(|info| info.latest_version == CURRENT_VERSION)
         .or_else(|| infos.first())
-        .with_context(|| format!("No ProjectVice release has {NR_ASSET_NAME} yet"))?;
+        .with_context(|| format!("No vodka-rdna release has {NR_ASSET_NAME} yet"))?;
     let url = info.nr_url.clone().unwrap_or_default();
     let sums = info.checksums_url.clone().unwrap_or_default();
     ensure!(
@@ -355,16 +402,15 @@ pub(crate) fn nr_package() -> Result<(String, String, String)> {
     Ok((format!("v{}", info.latest_version), url, sums))
 }
 
-/// Older releases that can be installed again (each with its archive and
-/// checksums), newest first: the rollback list under Settings → Launcher.
+/// Older releases that can be installed again, newest first: the rollback list under Settings → Launcher.
 pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
-    let releases = fetch_releases(Source::GitHub, "?per_page=50")?;
+    let releases = fetch_releases(REPO, "?per_page=50")?;
     let mut list: Vec<UpdateInfo> = releases
         .into_iter()
-        .map(|release| release_info(Source::GitHub, release))
+        .filter(|release| !release.draft)
+        .map(|release| release_info(release, CURRENT_VERSION))
         .filter(|info| {
-            info.asset_url.is_some()
-                && info.checksums_url.is_some()
+            info.sha256.is_some()
                 && is_newer(&info.latest_version, CURRENT_VERSION)
         })
         .collect();
@@ -396,12 +442,12 @@ fn release_by_tag(tag: &str) -> Result<UpdateInfo> {
     )?;
     let release: GitHubRelease =
         serde_json::from_str(&body).context("Parsing the GitHub release")?;
-    let info = release_info(Source::GitHub, release);
+    let info = release_info(release, CURRENT_VERSION);
     ensure!(
         is_newer(&info.latest_version, CURRENT_VERSION),
         "Choose a release older than v{CURRENT_VERSION}"
     );
-    ensure!(info.asset_url.is_some(), "{tag} is missing {ASSET_NAME}");
+    ensure!(info.sha256.is_some(), "{tag} has no program to install");
     Ok(info)
 }
 
@@ -498,88 +544,53 @@ pub fn begin_close() -> bool {
     CLOSE_GATE.begin_close()
 }
 
+/// Who is told how far an update is: the launcher's page.
+trait Told {
+    fn tell(&self, progress: UpdateProgress);
+}
+
+impl Told for AppHandle {
+    fn tell(&self, progress: UpdateProgress) {
+        let _ = self.emit("update-progress", progress);
+    }
+}
+
 fn emit_progress(
-    app: &AppHandle,
+    app: &impl Told,
     stage: &str,
     message: impl Into<String>,
     bytes: u64,
     total: Option<u64>,
 ) {
-    let _ = app.emit(
-        "update-progress",
-        UpdateProgress {
-            stage: stage.to_owned(),
-            message: message.into(),
-            bytes,
-            total,
-        },
-    );
+    app.tell(UpdateProgress {
+        stage: stage.to_owned(),
+        message: message.into(),
+        bytes,
+        total,
+    });
 }
 
-fn download_verified_zip(
-    app: &AppHandle,
+/// The archive of `info`, its SHA-256 the one GitHub names for it.
+fn download_verified(
+    app: &impl Told,
     client: &Client,
     info: &UpdateInfo,
     dir: &Path,
 ) -> Result<NamedTempFile> {
+    let asset_name = asset_name(&info.latest_version);
     let asset_url = info
         .asset_url
         .as_deref()
-        .context("Release is missing vodka-rdna-win64.zip")?;
-    download_verified(
-        app,
-        client,
-        info,
-        dir,
-        asset_url,
-        ASSET_NAME,
-        info.asset_size,
-    )
-}
-
-fn download_verified(
-    app: &AppHandle,
-    client: &Client,
-    info: &UpdateInfo,
-    dir: &Path,
-    asset_url: &str,
-    asset_name: &str,
-    asset_size: Option<u64>,
-) -> Result<NamedTempFile> {
+        .with_context(|| format!("Release is missing {asset_name}"))?;
+    let expected_hash = info
+        .sha256
+        .as_deref()
+        .context("GitHub names no SHA-256 for the release — cannot verify update integrity")?;
+    let asset_size = info.asset_size;
     ensure!(
         allowed_update_url(asset_url),
         "Refusing download from an unknown host"
     );
-
-    let checksums_url = info
-        .checksums_url
-        .as_deref()
-        .context("Release is missing SHA256SUMS.txt — cannot verify update integrity")?;
-    ensure!(
-        allowed_update_url(checksums_url),
-        "Refusing checksums from an unknown host"
-    );
-
-    emit_progress(
-        app,
-        "checking",
-        format!("Fetching checksums for v{}…", info.latest_version),
-        0,
-        asset_size,
-    );
-    let sums_resp = client
-        .get(checksums_url)
-        .send()
-        .context("Downloading SHA256SUMS.txt")?;
-    ensure!(
-        sums_resp.status().is_success(),
-        "SHA256SUMS.txt download returned HTTP {}",
-        sums_resp.status()
-    );
-    let sums_text = sums_resp.text().context("Reading SHA256SUMS.txt")?;
-    let expected_hash = parse_checksum(&sums_text, asset_name).with_context(|| {
-        format!("SHA256SUMS.txt did not contain a SHA-256 entry for {asset_name}")
-    })?;
 
     emit_progress(
         app,
@@ -647,7 +658,7 @@ fn download_verified(
     );
     let actual_hash = format!("{:x}", hasher.finalize());
     ensure!(
-        actual_hash.eq_ignore_ascii_case(&expected_hash),
+        actual_hash.eq_ignore_ascii_case(expected_hash),
         "SHA-256 mismatch for {asset_name}: expected {expected_hash}, got {actual_hash}"
     );
 
@@ -655,7 +666,7 @@ fn download_verified(
 }
 
 /// Relative path allowed to be extracted from a VODKA release archive.
-/// Never touches `data/`, `cache/`, runtime DLL folders, `launcher-config.json`, or game files.
+/// Never touches `data/`, `cache/`, `players/`, `launcher-config.json`, or game files.
 fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let normalized = raw.replace('\\', "/");
     let trimmed = normalized.trim_start_matches("./");
@@ -671,16 +682,25 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
             _ => return None,
         }
     }
+    // Everything lies in one folder of the archive.
+    if let Ok(inner) = clean.strip_prefix(ARCHIVE_FOLDER)
+        && !inner.as_os_str().is_empty()
+    {
+        clean = inner.to_owned();
+    }
     let mut iter = clean.components();
     let first = iter.next()?.as_os_str().to_str()?;
     let second = iter.next();
     match (first, second) {
         (
             "ProjectVice.exe" | "vodka-znver5.exe" | "larp.exe" | "ProjectVice-Launcher.exe" | "LICENSE"
-            | "README.md" | "README.zh-CN.md" | "CHANGELOG.md" | "play.ps1",
+            | "README.md" | "README.zh-CN.md" | "README.txt" | "CHANGELOG.md" | "play.ps1"
+            | "SDL3.dll" | "sdl3-license.txt" | "msvcp140.dll" | "vcruntime140.dll"
+            | "vcruntime140_1.dll" | "shader-pack-manifest.json",
             None,
         ) => Some(clean),
-        ("scripts" | "licenses" | "shader-replace", Some(_)) => Some(clean),
+        // (`fsr`: only what is not there, see [`plan`].)
+        ("scripts" | "licenses" | "shader-replace" | "D3D12" | "fsr", Some(_)) => Some(clean),
         // The list of the game's pipelines: hashes and render state only,
         // never its shaders (`created-shaders.bin` is made locally).
         ("pipelines-list", Some(name))
@@ -768,7 +788,12 @@ fn write_atomic_file(dest: &Path, bytes: &[u8]) -> Result<()> {
             // On Windows `persist` fails if destination is read-only or locked; try explicit replace.
             let file = err.file;
             if dest.exists() {
-                fs::remove_file(dest).with_context(|| {
+                // A library in use can be moved aside, not removed.
+                let loaded = dest.file_name().and_then(|n| n.to_str()).is_some_and(|n| LOADED.contains(&n));
+                let removed = fs::remove_file(dest).or_else(|e| {
+                    if loaded { fs::rename(dest, append_suffix(dest, ".old")) } else { Err(e) }
+                });
+                removed.with_context(|| {
                     format!(
                         "Could not replace {} — close ProjectVice / the game before updating",
                         dest.display()
@@ -839,15 +864,23 @@ fn ensure_replaceable(path: &Path, touches: bool) -> Result<()> {
         })
 }
 
-/// Extract validated payload entries from `archive_file` into `install_dir`.
-/// Returns any new `ProjectVice-Launcher.exe` bytes separately so the caller can perform
-/// self-replacement only after every non-launcher file (including `ProjectVice.exe`) succeeds.
-fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u8>>, bool)> {
-    let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
-    let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    let mut launcher_bytes: Option<Vec<u8>> = None;
-    let mut installed_vodka_exe = false;
+/// What an archive changes in an installation.
+struct Plan {
+    /// Files to write, the game's programs first; one that is there with the same bytes is not among them.
+    writes: Vec<(PathBuf, Vec<u8>)>,
+    /// Files an earlier release left that this one no longer has.
+    removes: Vec<PathBuf>,
+    /// The launcher, replaced last and by its own means: it is running.
+    launcher: Option<Vec<u8>>,
+    installs_core: bool,
+}
 
+/// Reads the archive and compares it with `install_dir`; writes nothing.
+fn plan(archive_file: File, install_dir: &Path) -> Result<Plan> {
+    let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
+    let mut plan = Plan { writes: Vec::new(), removes: Vec::new(), launcher: None, installs_core: false };
+    let mut shaders = std::collections::HashSet::new();
+    let (mut files, mut zen5) = (0usize, false);
     for i in 0..archive.len() {
         let mut member = archive.by_index(i).context("Reading ZIP entry")?;
         if member.is_dir() {
@@ -872,122 +905,214 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
             "Archive member {} exceeded size limit",
             rel.display()
         );
-        if rel == Path::new("ProjectVice-Launcher.exe") {
-            launcher_bytes = Some(bytes);
-        } else {
-            if rel == Path::new("ProjectVice.exe") {
-                installed_vodka_exe = true;
-            }
-            entries.push((rel, bytes));
+        files += 1;
+        if rel == Path::new(LAUNCHER) {
+            plan.launcher = Some(bytes);
+            continue;
         }
-    }
-
-    ensure!(
-        !entries.is_empty() || launcher_bytes.is_some(),
-        "Downloaded release archive contained no ProjectVice files"
-    );
-
-    // Replace the game programs first, after checking that every one this update replaces
-    // or removes is free: a running game (either build) stops the update before any file
-    // is written, not halfway with a new ProjectVice.exe beside an old launcher.
-    entries.sort_by_key(|(rel, _)| {
-        if rel == Path::new("ProjectVice.exe") || rel == Path::new(crate::cpu::ZEN5) {
-            0
-        } else {
-            1
-        }
-    });
-    let shipped_zen5 = entries
-        .iter()
-        .any(|(rel, _)| rel == Path::new(crate::cpu::ZEN5));
-    let remove_zen5 = installed_vodka_exe && !shipped_zen5;
-    for name in ["ProjectVice.exe", crate::cpu::ZEN5] {
-        let touched = entries.iter().any(|(rel, _)| rel == Path::new(name))
-            || (remove_zen5 && name == crate::cpu::ZEN5);
-        ensure_replaceable(&install_dir.join(name), touched)?;
-    }
-
-    // Track shipped shader-replace/ files so retired .dxil/.views files left over from
-    // older releases are pruned once the new release is written.
-    let mut new_shader_files = std::collections::HashSet::new();
-    for (rel, bytes) in entries {
-        if let Ok(inner) = rel.strip_prefix("shader-replace") {
-            if let Some(name) = inner.file_name() {
-                new_shader_files.insert(name.to_ascii_lowercase());
-            }
+        plan.installs_core |= rel == Path::new(CORE);
+        zen5 |= rel == Path::new(crate::cpu::ZEN5);
+        if let Ok(inner) = rel.strip_prefix("shader-replace")
+            && let Some(name) = inner.file_name()
+        {
+            shaders.insert(name.to_ascii_lowercase());
         }
         let dest = install_dir.join(&rel);
-        write_atomic_file(&dest, &bytes)?;
+        // FSR's libraries can be newer than the release's: System, in the launcher, updates them.
+        let keep = rel.starts_with("fsr") && dest.is_file();
+        if !keep && !fs::read(&dest).is_ok_and(|there| there == bytes) {
+            plan.writes.push((rel, bytes));
+        }
     }
+    ensure!(files > 0, "Downloaded release archive contained no ProjectVice files");
+    plan.writes.sort_by_key(|(rel, _)| rel != Path::new(CORE) && rel != Path::new(crate::cpu::ZEN5));
+
     // A release with ProjectVice.exe but no Zen 5 build: the old one must not stay
     // beside the new ProjectVice.exe (the launcher also checks their build IDs match).
-    if remove_zen5 {
-        let stale = install_dir.join(crate::cpu::ZEN5);
-        if stale.is_file() {
-            fs::remove_file(&stale).with_context(|| format!("Removing old {}", stale.display()))?;
-        }
+    if plan.installs_core && !zen5 && install_dir.join(crate::cpu::ZEN5).is_file() {
+        plan.removes.push(crate::cpu::ZEN5.into());
     }
-    if !new_shader_files.is_empty() {
-        let shader_dir = install_dir.join("shader-replace");
-        if let Ok(read_dir) = fs::read_dir(&shader_dir) {
-            for entry in read_dir.flatten() {
-                let path = entry.path();
-                if path.is_file()
-                    && !new_shader_files.contains(&entry.file_name().to_ascii_lowercase())
-                {
-                    let _ = fs::remove_file(&path);
-                }
+    // Replacement shaders retired since the installed release.
+    if !shaders.is_empty()
+        && let Ok(there) = fs::read_dir(install_dir.join("shader-replace"))
+    {
+        for entry in there.flatten() {
+            if entry.path().is_file() && !shaders.contains(&entry.file_name().to_ascii_lowercase()) {
+                plan.removes.push(Path::new("shader-replace").join(entry.file_name()));
             }
         }
     }
-
-    Ok((launcher_bytes, installed_vodka_exe))
+    Ok(plan)
 }
 
-/// The `nr/` members of the neural rendering archive, written into `install_dir`.
-fn apply_nr_archive(archive_file: File, install_dir: &Path) -> Result<usize> {
-    let mut archive =
-        ZipArchive::new(archive_file).context("Opening the neural rendering archive")?;
-    let mut written = 0;
-    for i in 0..archive.len() {
-        let mut member = archive.by_index(i).context("Reading ZIP entry")?;
-        if member.is_dir() {
-            continue;
-        }
-        let normalized = member.name().replace('\\', "/");
-        let mut clean = PathBuf::new();
-        for comp in Path::new(&normalized).components() {
-            match comp {
-                Component::Normal(part) => clean.push(part),
-                _ => bail!("Unexpected path in {NR_ASSET_NAME}"),
-            }
-        }
-        if !clean.starts_with("nr") || clean.components().count() < 2 {
-            continue;
-        }
-        ensure!(
-            member.size() <= MAX_RELEASE_MEMBER,
-            "{} exceeds size limit",
-            clean.display()
-        );
-        let mut bytes = Vec::new();
-        member
-            .by_ref()
-            .take(MAX_RELEASE_MEMBER + 1)
-            .read_to_end(&mut bytes)
-            .with_context(|| format!("Extracting {}", clean.display()))?;
-        ensure!(
-            bytes.len() as u64 <= MAX_RELEASE_MEMBER,
-            "{} exceeded size limit",
-            clean.display()
-        );
-        write_atomic_file(&install_dir.join(&clean), &bytes)?;
-        written += 1;
+/// What was there before an update: the list beside the files (`files/`, by their places).
+#[derive(Serialize, Deserialize)]
+struct Backup {
+    version: String,
+    /// Files the update wrote over or removed; the launcher among them.
+    replaced: Vec<PathBuf>,
+    /// Files the update brought.
+    added: Vec<PathBuf>,
+}
+
+impl Backup {
+    fn read(install_dir: &Path) -> Option<Backup> {
+        let bytes = fs::read(install_dir.join(BACKUP).join(BACKUP_LIST)).ok()?;
+        let backup: Backup = serde_json::from_slice(&bytes).ok()?;
+        // Places in the installation only, and the files all there.
+        let plain = |rel: &PathBuf| !rel.as_os_str().is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_)));
+        let files = install_dir.join(BACKUP).join("files");
+        (backup.replaced.iter().chain(&backup.added).all(plain)
+            && backup.replaced.iter().all(|rel| files.join(rel).is_file()))
+        .then_some(backup)
     }
-    Ok(written)
 }
 
-/// Download, SHA-256 verify, extract, self-replace, and relaunch from vodka-rdna's newest
+/// Keeps what `plan` replaces and the launcher `current_exe`, in place of what the update before kept.
+fn back_up(plan: &Plan, install_dir: &Path, current_exe: &Path, base: &Path) -> Result<Backup> {
+    let mut backup = Backup { version: CURRENT_VERSION.to_owned(), replaced: Vec::new(), added: Vec::new() };
+    let staged = install_dir.join(format!("{BACKUP}.new"));
+    if staged.exists() {
+        fs::remove_dir_all(&staged).with_context(|| format!("Clearing {}", staged.display()))?;
+    }
+    let copy = |from: &Path, rel: &Path| -> Result<()> {
+        let to = staged.join("files").join(rel);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("Creating folder {}", parent.display()))?;
+        }
+        fs::copy(from, &to).with_context(|| format!("Keeping {} for undoing the update", rel.display()))?;
+        Ok(())
+    };
+    for rel in plan.writes.iter().map(|(rel, _)| rel).chain(&plan.removes) {
+        let there = install_dir.join(rel);
+        if there.is_file() {
+            copy(&there, rel)?;
+            backup.replaced.push(rel.clone());
+        } else {
+            backup.added.push(rel.clone());
+        }
+    }
+    if plan.launcher.is_some() {
+        copy(current_exe, Path::new(LAUNCHER))?;
+        backup.replaced.push(LAUNCHER.into());
+    }
+    // The settings are not put back by an undo; a copy, should an older launcher not read the newer ones.
+    let settings = base.join("launcher-config.json");
+    if settings.is_file() {
+        let _ = fs::copy(&settings, staged.join("launcher-config.json"));
+    }
+    write_atomic_file(&staged.join(BACKUP_LIST), &serde_json::to_vec_pretty(&backup)?)?;
+    let kept = install_dir.join(BACKUP);
+    if kept.exists() {
+        fs::remove_dir_all(&kept).with_context(|| format!("Clearing {}", kept.display()))?;
+    }
+    fs::rename(&staged, &kept).with_context(|| format!("Keeping {}", kept.display()))?;
+    Ok(backup)
+}
+
+/// Puts back everything `backup` holds but the launcher. It can be done over again.
+fn put_back(backup: &Backup, install_dir: &Path) -> Result<()> {
+    let files = install_dir.join(BACKUP).join("files");
+    for rel in backup.replaced.iter().filter(|rel| *rel != Path::new(LAUNCHER)) {
+        let bytes = fs::read(files.join(rel)).with_context(|| format!("Reading the kept {}", rel.display()))?;
+        let dest = install_dir.join(rel);
+        if !fs::read(&dest).is_ok_and(|there| there == bytes) {
+            write_atomic_file(&dest, &bytes)?;
+        }
+    }
+    for rel in &backup.added {
+        match fs::remove_file(install_dir.join(rel)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("Removing {}", rel.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Writes `plan`. A running game (either build) stops it before any file is written.
+/// If a file cannot be written later on, what was replaced is put back.
+fn apply(plan: &Plan, install_dir: &Path, current_exe: &Path, base: &Path) -> Result<()> {
+    let touched = |name: &str| {
+        plan.writes.iter().map(|(rel, _)| rel).chain(&plan.removes).any(|rel| rel == Path::new(name))
+    };
+    for name in [CORE, crate::cpu::ZEN5] {
+        ensure_replaceable(&install_dir.join(name), touched(name))?;
+    }
+    let backup = back_up(plan, install_dir, current_exe, base)?;
+    let write = || -> Result<()> {
+        for (rel, bytes) in &plan.writes {
+            write_atomic_file(&install_dir.join(rel), bytes)?;
+        }
+        for rel in &plan.removes {
+            let old = install_dir.join(rel);
+            fs::remove_file(&old).with_context(|| format!("Removing old {}", old.display()))?;
+        }
+        Ok(())
+    };
+    write().map_err(|error| match put_back(&backup, install_dir) {
+        Ok(()) => error.context("The update was not installed; the version before it is back"),
+        Err(second) => error.context(format!("The update stopped halfway and could not be undone ({second:#}); undo it from the version menu")),
+    })
+}
+
+/// The folder of the programs: the core's, else this launcher's.
+fn install_dir(core_exe: &Path, current_exe: &Path) -> Result<PathBuf> {
+    core_exe
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .or_else(|| current_exe.parent())
+        .map(Path::to_owned)
+        .context("Could not determine ProjectVice install directory")
+}
+
+/// The version [`undo_and_restart`] goes back to; `None` where nothing is kept.
+pub fn backup_version(core_exe: &Path) -> Option<String> {
+    let current_exe = std::env::current_exe().ok()?;
+    Backup::read(&install_dir(core_exe, &current_exe).ok()?).map(|backup| backup.version)
+}
+
+/// Replaces this running launcher, and the one beside the core where that is another; the one to start.
+fn replace_launcher(current_exe: &Path, install_dir: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    self_replace_executable(current_exe, bytes)?;
+    let beside_core = install_dir.join(LAUNCHER);
+    if beside_core != current_exe && write_atomic_file(&beside_core, bytes).is_ok() {
+        return Ok(beside_core);
+    }
+    Ok(current_exe.to_owned())
+}
+
+/// Puts back the version the last update replaced, from the files kept on this PC, and starts it.
+/// Settings, saves and the shader cache stay as they are.
+pub fn undo_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Result<String> {
+    let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
+    let dir = install_dir(core_exe, &current_exe)?;
+    let _transaction = begin_file_transaction()?;
+    let backup = Backup::read(&dir).context("Nothing is kept from before the last update")?;
+    for name in [CORE, crate::cpu::ZEN5] {
+        let touched = backup.replaced.iter().chain(&backup.added).any(|rel| rel == Path::new(name));
+        ensure_replaceable(&dir.join(name), touched)?;
+    }
+    crate::save_import::before_update(base, &backup.version)
+        .context("Backing up saves before undoing the update")?;
+    emit_progress(app, "installing", format!("Installing ProjectVice v{}…", backup.version), 0, None);
+    let kept = dir.join(BACKUP);
+    let launcher = kept.join("files").join(LAUNCHER);
+    let launcher = launcher.is_file().then(|| fs::read(&launcher)).transpose().context("Reading the kept launcher")?;
+    put_back(&backup, &dir)?;
+    let start = match launcher {
+        Some(bytes) => replace_launcher(&current_exe, &dir, &bytes)?,
+        None => current_exe,
+    };
+    let _ = fs::remove_dir_all(&kept);
+    emit_progress(app, "restarting", format!("Installed v{} - restarting ProjectVice...", backup.version), 0, None);
+    crate::instance::restart(app, &start)?;
+    app.exit(0);
+    Ok(backup.version)
+}
+
+/// Download, SHA-256 verify, extract, self-replace, and relaunch from ProjectVice's newest
 /// GitHub release, or with `version` (a tag) that older release: a rollback.
 pub fn install_and_restart(
     app: &AppHandle,
@@ -1004,34 +1129,11 @@ pub fn install_and_restart(
     }
 
     let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
-    let install_dir = if !core_exe.as_os_str().is_empty() {
-        core_exe
-            .parent()
-            .map(Path::to_owned)
-            .or_else(|| current_exe.parent().map(Path::to_owned))
-            .context("Could not determine ProjectVice install directory")?
-    } else {
-        current_exe
-            .parent()
-            .map(Path::to_owned)
-            .context("Could not determine ProjectVice install directory")?
-    };
+    let install_dir = install_dir(core_exe, &current_exe)?;
 
-    let client = http_client(Duration::from_secs(300))?;
-    let temp = download_verified_zip(app, &client, &info, &install_dir)?;
-    // The neural rendering library is optional: refresh it only where it is installed.
-    let nr = match info.nr_url.as_deref() {
-        Some(url) if install_dir.join("nr").is_dir() => {
-            match download_verified(app, &client, &info, &install_dir, url, NR_ASSET_NAME, None) {
-                Ok(file) => Some(file),
-                Err(error) => {
-                    eprintln!("Skipping {NR_ASSET_NAME}: {error:#}");
-                    None
-                }
-            }
-        }
-        _ => None,
-    };
+    // (The limit is for the whole download: some 80 MB, also over a slow line.)
+    let client = http_client(Duration::from_secs(3600))?;
+    let temp = download_verified(app, &client, &info, &install_dir)?;
 
     let _transaction = begin_file_transaction()?;
     crate::save_import::before_update(base, &info.latest_version)
@@ -1047,14 +1149,9 @@ pub fn install_and_restart(
     let archive_file = temp
         .reopen()
         .context("Reopening downloaded update archive")?;
-    let (launcher_bytes, installed_vodka_exe) = apply_archive(archive_file, &install_dir)?;
+    let plan = plan(archive_file, &install_dir)?;
     drop(temp);
-    if let Some(nr) = nr {
-        let file = nr
-            .reopen()
-            .context("Reopening the neural rendering archive")?;
-        apply_nr_archive(file, &install_dir)?;
-    }
+    apply(&plan, &install_dir, &current_exe, base)?;
 
     // The runtime validates cache entries against shader and pipeline inputs.
     // Keep the player's caches unless they explicitly opt in to clearing them.
@@ -1062,7 +1159,7 @@ pub fn install_and_restart(
         clear_shader_cache_on_update(std::env::var(CLEAR_SHADER_CACHE_ON_UPDATE).ok().as_deref());
     let cache_dir = match Config::load(base) {
         Ok(mut cfg) => {
-            if installed_vodka_exe
+            if plan.installs_core
                 && crate::config::migrate_core_exe(&mut cfg.paths, Some(&install_dir))
             {
                 let _ = cfg.save(base);
@@ -1099,22 +1196,15 @@ pub fn install_and_restart(
             );
         }
     }
-    if installed_vodka_exe {
-        // Best-effort cleanup of stale larp.exe when ProjectVice.exe is now installed alongside it.
-        let legacy = install_dir.join("larp.exe");
-        if legacy.is_file() && install_dir.join("ProjectVice.exe").is_file() {
-            let _ = fs::remove_file(&legacy);
-        }
-    }
-    let mut relaunch_target = current_exe.clone();
-    if let Some(new_launcher) = launcher_bytes {
-        self_replace_executable(&current_exe, &new_launcher)?;
-        let canonical_launcher = install_dir.join("ProjectVice-Launcher.exe");
-        if canonical_launcher != current_exe {
-            let _ = write_atomic_file(&canonical_launcher, &new_launcher);
-            relaunch_target = canonical_launcher;
-        }
-    }
+    let start = match &plan.launcher {
+        Some(bytes) => replace_launcher(&current_exe, &install_dir, bytes)
+            .inspect_err(|_| {
+                if let Some(backup) = Backup::read(&install_dir) {
+                    let _ = put_back(&backup, &install_dir);
+                }
+            })?,
+        None => current_exe,
+    };
 
     emit_progress(
         app,
@@ -1124,7 +1214,7 @@ pub fn install_and_restart(
         None,
     );
 
-    crate::instance::restart(app, &relaunch_target)?;
+    crate::instance::restart(app, &start)?;
     app.exit(0);
     Ok(info)
 }
@@ -1133,6 +1223,19 @@ pub fn install_and_restart(
 mod tests {
     use super::*;
     use zip::write::SimpleFileOptions;
+
+    const ASSET_NAME: &str = "vodka-rdna-win64.zip";
+
+    /// An archive installed in `dir`, a launcher running from there; the launcher's bytes, and whether a core came.
+    fn apply_archive(archive: File, dir: &Path) -> Result<(Option<Vec<u8>>, bool)> {
+        let running = dir.join(LAUNCHER);
+        if !running.exists() {
+            fs::write(&running, b"RUNNING").unwrap();
+        }
+        let plan = plan(archive, dir)?;
+        apply(&plan, dir, &running, dir)?;
+        Ok((plan.launcher, plan.installs_core))
+    }
 
     #[test]
     fn shader_cache_clearing_is_opt_in_and_limited_to_shader_entries() {
@@ -1402,5 +1505,216 @@ mod tests {
         assert!(!allowed_update_url(
             "https://evil.example.com/vodka-win64.zip"
         ));
+    }
+
+    fn release(tag: &str, prerelease: bool, digest: Option<&str>) -> GitHubRelease {
+        let version = tag.trim_start_matches('v');
+        serde_json::from_value(serde_json::json!({
+            "tag_name": tag, "prerelease": prerelease,
+            "assets": [
+                { "name": format!("ProjectVice-{version}-source.zip"), "browser_download_url": "https://github.com/s", "digest": digest },
+                { "name": format!("ProjectVice-{version}.zip"), "browser_download_url": "https://github.com/p", "size": 5, "digest": digest },
+            ],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_newest_release_is_offered_and_test_ones_only_to_testers() {
+        let hash = format!("sha256:{}", "a".repeat(64));
+        let releases = || {
+            vec![
+                release("v0.1.8-beta", true, Some(&hash)),
+                release("v0.1.7", false, Some(&hash)),
+                release("v0.1.9", false, None),
+                release("v0.1.6", false, Some(&hash)),
+            ]
+        };
+        let stable = newest(releases(), "0.1.6").unwrap();
+        assert_eq!((stable.latest_version.as_str(), stable.update_available), ("0.1.7", true));
+        assert_eq!(stable.asset_url.as_deref(), Some("https://github.com/p"), "never the source");
+        let tester = newest(releases(), "0.1.7-beta").unwrap();
+        assert_eq!((tester.latest_version.as_str(), tester.update_available), ("0.1.8-beta", true));
+        assert!(!newest(releases(), "0.1.7").unwrap().update_available);
+        assert!(!newest(releases(), "0.2.0").unwrap().update_available);
+        assert!(newest(Vec::new(), "0.1.6").is_err());
+        let mut draft = release("v0.3.0", false, Some(&hash));
+        draft.draft = true;
+        assert!(newest(vec![draft], "0.1.6").is_err());
+    }
+
+    #[test]
+    fn only_a_whole_sha256_counts() {
+        let hash = "AB".repeat(32);
+        assert_eq!(sha256_of(Some(&format!("sha256:{hash}"))), Some(hash.to_lowercase()));
+        for bad in [None, Some(""), Some("sha256:12"), Some("sha512:00"), Some(hash.as_str())] {
+            assert_eq!(sha256_of(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_archives_folder_is_taken_off_and_the_players_files_are_not_named() {
+        let of = |p| allowed_release_entry(p).map(|p| p.to_string_lossy().replace('\\', "/"));
+        assert_eq!(of("ProjectVice/ProjectVice.exe").as_deref(), Some("ProjectVice.exe"));
+        assert_eq!(of("ProjectVice/D3D12/D3D12Core.dll").as_deref(), Some("D3D12/D3D12Core.dll"));
+        assert_eq!(of("ProjectVice/SDL3.dll").as_deref(), Some("SDL3.dll"));
+        for not in [
+            "ProjectVice/launcher-config.json",
+            "ProjectVice/data/7952987A/saves/a",
+            "ProjectVice/players/x.json",
+            "ProjectVice/cache/shaders/a.bin",
+            "ProjectVice/../ProjectVice.exe",
+            "ProjectVice/projectvice-portable.txt",
+            "ProjectVice/update-backup/backup.json",
+        ] {
+            assert_eq!(of(not), None, "{not}");
+        }
+    }
+
+    /// Every file under `dir` but the kept ones, with its bytes.
+    fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        let mut open = vec![dir.to_owned()];
+        while let Some(at) = open.pop() {
+            for entry in fs::read_dir(at).unwrap().flatten() {
+                let path = entry.path();
+                if path == dir.join(BACKUP) || path.extension().is_some_and(|e| e == "zip") {
+                    continue;
+                }
+                if path.is_dir() { open.push(path) } else { all.insert(path.strip_prefix(dir).unwrap().to_owned(), fs::read(&path).unwrap()); }
+            }
+        }
+        all
+    }
+
+    fn installed(dir: &Path) {
+        for (name, bytes) in [
+            ("ProjectVice.exe", "OLD-CORE"), ("ProjectVice-Launcher.exe", "OLD-LAUNCHER"), ("LICENSE", "SAME"),
+            ("shader-replace/retired.dxil", "OLD-SHADER"), ("shader-replace/kept.dxil", "A"), ("fsr/up.dll", "NEWER-FSR"),
+            ("data/7952987A/saves/slot", "SAVE"), ("launcher-config.json", "{}"), ("cache/shaders/x", "CACHE"),
+        ] {
+            write_atomic_file(&dir.join(name), bytes.as_bytes()).unwrap();
+        }
+    }
+
+    const NEWER: &[(&str, &[u8])] = &[
+        ("ProjectVice/ProjectVice.exe", b"NEW-CORE"), ("ProjectVice/ProjectVice-Launcher.exe", b"NEW-LAUNCHER"),
+        ("ProjectVice/LICENSE", b"SAME"), ("ProjectVice/shader-replace/kept.dxil", b"B"),
+        ("ProjectVice/D3D12/new.dll", b"D3D"), ("ProjectVice/fsr/up.dll", b"OLDER-FSR"),
+        ("ProjectVice/data/7952987A/saves/slot", b"NOPE"),
+    ];
+
+    #[test]
+    fn an_update_is_undone_from_the_kept_files_and_touches_nothing_of_the_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dir, zip) = (dir.path(), dir.path().join("release.zip"));
+        installed(dir);
+        let before = tree(dir);
+        assert_eq!(backup_version(&dir.join(CORE)), None);
+        release_zip(&zip, NEWER);
+        let (launcher, _) = apply_archive(File::open(&zip).unwrap(), dir).unwrap();
+        fs::write(dir.join(LAUNCHER), launcher.unwrap()).unwrap();
+        let after = tree(dir);
+        let read = |rel: &str| after.get(Path::new(rel)).map(|b| String::from_utf8_lossy(b).into_owned());
+        assert_eq!(read("ProjectVice.exe").as_deref(), Some("NEW-CORE"));
+        assert_eq!(read("D3D12/new.dll").as_deref(), Some("D3D"));
+        assert_eq!(read("shader-replace/retired.dxil"), None);
+        assert_eq!(read("fsr/up.dll").as_deref(), Some("NEWER-FSR"), "a newer library of the player's stays");
+        for own in ["data/7952987A/saves/slot", "launcher-config.json", "cache/shaders/x"] {
+            assert_eq!(after.get(Path::new(own)), before.get(Path::new(own)), "{own}");
+        }
+
+        assert_eq!(backup_version(&dir.join(CORE)).as_deref(), Some(CURRENT_VERSION));
+        let backup = Backup::read(dir).unwrap();
+        assert!(!backup.replaced.contains(&PathBuf::from("LICENSE")), "unchanged files are not copied");
+        put_back(&backup, dir).unwrap();
+        fs::copy(dir.join(BACKUP).join("files").join(LAUNCHER), dir.join(LAUNCHER)).unwrap();
+        assert_eq!(tree(dir), before);
+        put_back(&backup, dir).expect("over again");
+    }
+
+    /// A file that cannot be written halfway through: the version before it is whole again.
+    #[cfg(windows)]
+    #[test]
+    fn an_update_that_fails_halfway_puts_the_old_files_back() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (dir, zip) = (dir.path(), dir.path().join("release.zip"));
+        installed(dir);
+        let before = tree(dir);
+        release_zip(&zip, NEWER);
+        // Read by another program that lets nobody else write or remove it.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("shader-replace/kept.dxil")).unwrap();
+        let error = apply_archive(File::open(&zip).unwrap(), dir).unwrap_err();
+        assert!(format!("{error:#}").contains("the version before it is back"), "{error:#}");
+        drop(held);
+        assert_eq!(tree(dir), before);
+    }
+
+    #[test]
+    fn a_kept_list_with_a_place_outside_or_a_missing_file_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join(BACKUP).join(BACKUP_LIST);
+        for text in [
+            r#"{"version":"1","replaced":["../x"],"added":[]}"#,
+            r#"{"version":"1","replaced":[],"added":["C:/x"]}"#,
+            r#"{"version":"1","replaced":["gone.dll"],"added":[]}"#,
+            "not json",
+        ] {
+            write_atomic_file(&list, text.as_bytes()).unwrap();
+            assert!(Backup::read(dir.path()).is_none(), "{text}");
+        }
+    }
+
+    impl Told for std::cell::RefCell<Vec<String>> {
+        fn tell(&self, progress: UpdateProgress) {
+            let mut stages = self.borrow_mut();
+            if stages.last() != Some(&progress.stage) {
+                stages.push(progress.stage);
+            }
+        }
+    }
+
+    /// The whole way with a real release from GitHub, on a copy of an unpacked one: `PV_TRY_FROM` (its folder),
+    /// `PV_TRY_TAG` (the older release to install) and `PV_TRY_CORE` (that release's core, to compare with).
+    #[test]
+    #[ignore = "downloads a release; see PV_TRY_FROM"]
+    fn a_real_release_is_installed_on_a_copy_and_undone() {
+        let env = |name| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
+        let work = tempfile::tempdir().unwrap();
+        let dir = work.path();
+        let from = PathBuf::from(env("PV_TRY_FROM"));
+        for (rel, bytes) in tree(&from) {
+            write_atomic_file(&dir.join(rel), &bytes).unwrap();
+        }
+        for own in ["data/7952987A/saves/slot", "launcher-config.json", "players/players.json", "cache/shaders/x"] {
+            write_atomic_file(&dir.join(own), own.as_bytes()).unwrap();
+        }
+        let before = tree(dir);
+        println!("newest for this one: {:?}", check().map(|i| (i.latest_version, i.update_available)));
+        println!("older ones: {:?}", previous_releases().unwrap().iter().map(|i| &i.latest_version).collect::<Vec<_>>());
+        let info = release_by_tag(&env("PV_TRY_TAG")).unwrap();
+        let told = std::cell::RefCell::new(Vec::new());
+        let began = Instant::now();
+        let zip = download_verified(&told, &http_client(Duration::from_secs(900)).unwrap(), &info, dir).unwrap();
+        println!("{} downloaded and checked in {:.1} s: {:?}", info.latest_version, began.elapsed().as_secs_f32(), told.borrow());
+        let plan = plan(zip.reopen().unwrap(), dir).unwrap();
+        drop(zip);
+        let launcher = dir.join(LAUNCHER);
+        apply(&plan, dir, &launcher, dir).unwrap();
+        replace_launcher(&launcher, dir, plan.launcher.as_ref().unwrap()).unwrap();
+        fs::remove_file(append_suffix(&launcher, ".old")).unwrap();
+        assert!(fs::read(dir.join(CORE)).unwrap() == fs::read(env("PV_TRY_CORE")).unwrap(), "the release's core");
+        let after = tree(dir);
+        for own in ["data/7952987A/saves/slot", "launcher-config.json", "players/players.json", "cache/shaders/x"] {
+            assert_eq!(after[Path::new(own)], before[Path::new(own)], "{own}");
+        }
+        let backup = Backup::read(dir).unwrap();
+        println!("{} files replaced, {} added, of {}", backup.replaced.len(), backup.added.len(), after.len());
+        put_back(&backup, dir).unwrap();
+        let kept = fs::read(dir.join(BACKUP).join("files").join(LAUNCHER)).unwrap();
+        replace_launcher(&launcher, dir, &kept).unwrap();
+        fs::remove_file(append_suffix(&launcher, ".old")).unwrap();
+        assert!(tree(dir) == before, "all as it was");
     }
 }

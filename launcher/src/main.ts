@@ -67,6 +67,8 @@ import { refreshSettings, saveConfig, saveTitleSetting } from './persistence'
 import { el, formatTimestamp } from './render'
 import { beginPreparation, finishPreparation } from './preparation'
 import { applyUiScale, writeUiScale } from './scale'
+import { checksAtStart, setChecksAtStart } from './update-start'
+import { refreshUpdateBackup } from './updates'
 import {
   app,
   applyTokenColorChange,
@@ -300,6 +302,8 @@ function wireEvents(): void {
       })
     } else if (target.dataset.kbRange && state.changedOnly) {
       drawSettingsTabContent()
+    } else if (target.dataset.launcher === 'updateAtStart' && target instanceof HTMLInputElement) {
+      setChecksAtStart(target.checked)
     } else if (target.dataset.launcherLanguage) {
       void changeLanguage(target.value).catch(error => setNotice(error, true))
     } else if (target.dataset.path) {
@@ -633,7 +637,8 @@ async function main(): Promise<void> {
   void refreshBindings()
   const runtimes = state.config.paths.larpExe ? refreshRuntimes(false) : undefined
   drawUpdateUi()
-  if (state.boot.platform?.updateMode !== 'manual') window.setTimeout(() => {
+  void refreshUpdateBackup()
+  if (state.boot.platform?.updateMode !== 'manual' && checksAtStart()) window.setTimeout(() => {
     void checkForUpdates(false)
   }, 1200)
 
