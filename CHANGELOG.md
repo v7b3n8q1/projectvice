@@ -1,5 +1,14 @@
 # Changelog
 
+## ProjectVice 0.3.0
+
+New and only briefly played: some two minutes in the game's world on an RX 6600, without a crash, at about the rate of 0.2.0. A long session, rain and a card full to the brim are still to come, so there may be new faults. No gain in the rate has been measured. The launcher's **Undo the last update** goes back to 0.2.0.
+
+- **Thirteen more faults of the game's own code are corrected before it starts** (build 1.0.2.1; `LARP_TITLE_FIXES=0` leaves all of them out, `LARP_TITLE_FIXES=-scene_pool,-event_pool` those named). Among them: the scene's queue of 47,500 entries had no bound and wrote over the game's own data past it, it has room for a million now; 8 of the 40 events its threads wait on were lost for good once one of them was taken, and two threads could be given the same one; its pool of small jobs ended the game when it ran dry; characters' tasks were deleted while in use; clearing the world, as a teleport does, ran into what was just being made; leaving a session left script objects behind; and five places read an object that was already gone (legs, cloth, bones, collisions, the draw list). Each compares the game's bytes first and leaves them alone if they differ. From PengVIn 0.3.3 (GPL-3.0-or-later), with memory and hooks for Windows made here; Coroq's list of the queue's 47 places, made apart from it, is the same.
+- **Room on the card is no longer kept closed after a repair** (`LARP_ROOM_BACK=0`: as before). When memory had been moved off the card, up to 1 GB was held back for it even with all of it back; now what is still away, and 256 MB. What a repair brings back over the budget Windows names no longer counts as a card too full, which thinned the textures and refused them room. And a full pool of textures gets its detail back once the card has 512 MB free.
+- **Radeon RX 6000 with 8 GB: fog, haze and clouds are drawn in fewer pixels** (`LARP_LIGHT_FOG`, on there by default, 0 turns it off; elsewhere 1 turns it on): a quarter of the render size each way in place of three eighths. By its author +2 to +5 frames a second in rain on an RX 7900 XT and none when dry; not measured on an RX 6600. From a proposal to PengVIn (theatrical-capybara-0971, GPL-3.0-or-later).
+- The log says when the game's heap for shader constants runs low: when it is full the game freezes for seconds and ends.
+
 ## ProjectVice 0.2.0
 
 Played on an RX 6600 in several short sessions, an apartment and the city among them; a session of an hour or more is still to come. Known: with the card's memory full to the brim some hundred megabytes can still end up off the card, and the rate falls until they are brought back, which can take half a minute. A PC that has run for days gives the game less of the card: on one, a restart of Windows raised the budget from 6.7 to 7.0 GB. Coming from 0.1.6 or 0.1.7 beta, this version is the last to be downloaded by hand.

@@ -1,14 +1,14 @@
 # The release: ..\..\..\Wydanie with the ZIP, the installer, the source (GPL) and checksums. Only listed files go in: no game data, saves, cache, settings or logs.
 param([string]$Cel = '')
 $ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$me = $PSScriptRoot; $pv = Split-Path -Parent $me; $src = Split-Path -Parent $pv; $top = Split-Path -Parent $src; $inst = "$top\projectvicegractu"; $z = 'C:\Users\' + $env:USERNAME + '\Desktop\port\_zrodla'
-$v = '0.2.0'; $rel = if ($Cel) { $Cel } else { "$top\Wydanie" }; $out = "$rel\ProjectVice"
+$me = $PSScriptRoot; $pv = Split-Path -Parent $me; $src = Split-Path -Parent $pv; $top = Split-Path -Parent $src; $inst = "$top\projectvicegractu"; $z = "$top\pakiet-dll"
+$v = '0.3.0'; $rel = if ($Cel) { $Cel } else { "$top\Wydanie" }; $out = "$rel\ProjectVice"
 foreach ($x in $out, "$rel\ProjectVice-$v.zip", "$rel\ProjectVice-$v-source.zip", "$rel\ProjectVice-setup.exe", "$rel\SHA256.txt") { if (Test-Path $x) { Remove-Item -Recurse -Force $x } }
 New-Item -ItemType Directory -Force "$out\licenses", "$out\scripts" | Out-Null
 Copy-Item "$src\target-wydanie\release\vodka.exe" "$out\ProjectVice.exe"; Copy-Item "$src\launcher\src-tauri\target-wydanie\release\larp-launcher.exe" "$out\ProjectVice-Launcher.exe"
 & "$pv\ikona-exe.ps1" -Exe "$out\ProjectVice.exe" -Ico "$pv\ProjectVice.ico" | Out-Null
 foreach ($d in 'D3D12', 'fsr') { Copy-Item -Recurse "$inst\$d" "$out\$d" }
-Copy-Item "$inst\SDL3.dll", "$inst\sdl3-license.txt", "$src\LICENSE" $out; Copy-Item "$z\pakiet\sdk\msvcp140.dll", "$z\pakiet\sdk\vcruntime140.dll", "$z\pakiet\sdk\vcruntime140_1.dll" $out
+Copy-Item "$inst\SDL3.dll", "$inst\sdl3-license.txt", "$src\LICENSE" $out; Copy-Item "$z\msvcp140.dll", "$z\vcruntime140.dll", "$z\vcruntime140_1.dll" $out
 Copy-Item "$inst\licenses\*" "$out\licenses"; Copy-Item "$pv\instalator\OFL.txt" "$out\licenses\Archivo-OFL.txt"; Remove-Item "$out\licenses\vodka-rdna-README.md", "$out\licenses\VI-Ultrawide-CREDITS.txt" -ErrorAction SilentlyContinue
 Copy-Item "$src\scripts\get-runtimes.ps1", "$src\scripts\shader-pack.sha256" "$out\scripts"; New-Item -ItemType File "$out\projectvice-portable.txt" | Out-Null
 # VODKA 0.8.1's replacement shaders: only the files its manifest lists, each with the listed hash; their sources are in shaders\vodka-0.8.1

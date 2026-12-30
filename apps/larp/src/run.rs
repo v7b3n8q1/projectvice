@@ -312,6 +312,9 @@ pub fn run(
     // Hair in the sun's hair tile shadows (LARP_HAIR_TILE_SHADOWS=off leaves it out); the
     // title's bytes are compared first. No title thread runs yet.
     crate::hair::install(image.base(), image.info().size_of_image as usize);
+    // Faults of the title's own code, last: the hooks above keep the places they need.
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { larp_loader::install_title_fixes(&hash, image.base(), image.info().size_of_image as usize) };
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

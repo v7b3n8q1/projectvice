@@ -1676,7 +1676,8 @@ mod tests {
     }
 
     /// The whole way with a real release from GitHub, on a copy of an unpacked one: `PV_TRY_FROM` (its folder),
-    /// `PV_TRY_TAG` (the older release to install) and `PV_TRY_CORE` (that release's core, to compare with).
+    /// `PV_TRY_TAG` (the older release to install) or
+    /// `PV_TRY_AS` (the version to look for a newer one as) and `PV_TRY_CORE` (that release's core, to compare with).
     #[test]
     #[ignore = "downloads a release; see PV_TRY_FROM"]
     fn a_real_release_is_installed_on_a_copy_and_undone() {
@@ -1693,7 +1694,16 @@ mod tests {
         let before = tree(dir);
         println!("newest for this one: {:?}", check().map(|i| (i.latest_version, i.update_available)));
         println!("older ones: {:?}", previous_releases().unwrap().iter().map(|i| &i.latest_version).collect::<Vec<_>>());
-        let info = release_by_tag(&env("PV_TRY_TAG")).unwrap();
+        let info = match std::env::var("PV_TRY_AS") {
+            // As a launcher of that version: what it is offered.
+            Ok(older) => {
+                let offered = newest(fetch_releases(REPO, "?per_page=30").unwrap(), &older).unwrap();
+                println!("{older} is offered {}: {}", offered.latest_version, offered.update_available);
+                assert!(offered.update_available);
+                offered
+            }
+            Err(_) => release_by_tag(&env("PV_TRY_TAG")).unwrap(),
+        };
         let told = std::cell::RefCell::new(Vec::new());
         let began = Instant::now();
         let zip = download_verified(&told, &http_client(Duration::from_secs(900)).unwrap(), &info, dir).unwrap();

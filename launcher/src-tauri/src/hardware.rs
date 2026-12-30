@@ -170,6 +170,14 @@ pub const SMALL_RDNA2_MEMORY_ENV: &[(&str, &str)] = &[
     ("LARP_RESIDENCY_TITLE_HEAP", "1"),
 ];
 
+/// Also on there by default: fog and clouds in fewer pixels, for the rate on a wet night (`LARP_LIGHT_FOG=0`: whole).
+pub const SMALL_RDNA2_PICTURE_ENV: &[(&str, &str)] = &[("LARP_LIGHT_FOG", "1")];
+
+/// What else is on by default for a card with these memory variables.
+pub fn picture_env(memory: &[(&str, &str)]) -> &'static [(&'static str, &'static str)] {
+    if memory == SMALL_RDNA2_MEMORY_ENV { SMALL_RDNA2_PICTURE_ENV } else { &[] }
+}
+
 /// The memory variables on by default for a card.
 pub fn memory_env(
     vendor_id: Option<u32>,
@@ -197,6 +205,8 @@ fn memory_defaults_by_card() {
     let of = |gpu, gb| memory_env(amd, Some(gpu), gb);
     assert_eq!(of("AMD Radeon RX 6600", 7.98), SMALL_RDNA2_MEMORY_ENV);
     assert_eq!(of("AMD Radeon RX 6600 XT", 8.0), SMALL_RDNA2_MEMORY_ENV);
+    assert_eq!(picture_env(of("AMD Radeon RX 6600", 7.98)), [("LARP_LIGHT_FOG", "1")]);
+    assert!(picture_env(of("AMD Radeon RX 9060 XT", 8.0)).is_empty() && picture_env(&[]).is_empty());
     assert_eq!(of("AMD Radeon RX 9060 XT", 8.0), RDNA4_MEMORY_ENV);
     assert!(of("AMD Radeon RX 6700 XT", 12.0).is_empty());
     assert!(of("AMD Radeon RX 7600", 8.0).is_empty());

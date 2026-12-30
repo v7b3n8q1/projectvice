@@ -1024,7 +1024,8 @@ fn every_key_prepare_command_sets_is_managed() {
     }
     for key in &set {
         // The card's memory defaults: a value in the player's own environment wins, so it is not cleared.
-        if crate::hardware::SMALL_RDNA2_MEMORY_ENV.iter().any(|(k, _)| k == key) {
+        use crate::hardware::{SMALL_RDNA2_MEMORY_ENV, SMALL_RDNA2_PICTURE_ENV};
+        if SMALL_RDNA2_MEMORY_ENV.iter().chain(SMALL_RDNA2_PICTURE_ENV).any(|(k, _)| k == key) {
             continue;
         }
         if OPTIONAL_OVERRIDES.contains(&key.as_str()) {

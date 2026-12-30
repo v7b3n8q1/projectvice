@@ -99,6 +99,8 @@ const HOLDS: [u64; 5] = [0, 512, 1024, 1024, 0];
 const WELL_MS: f64 = 3.0;
 const WELL_REPORTS: u32 = 6;
 const GIVEN_BACK_MB: u64 = 256;
+/// Held back over what is still off the card, so that the next textures do not push it off again.
+const TO_SPARE_MB: u64 = 256;
 
 /// Says when to look for memory off the card, from the reports of the frames.
 struct Watch {
@@ -134,6 +136,12 @@ impl Watch {
         (self.slow, self.looks, self.rest) = (0, self.looks + 1, RESTS[at]);
         self.held = if at == 0 { self.held } else { HOLDS[at] };
         true
+    }
+
+    /// `still_off` MB lie off the card after a look's repair: no more is held back than they need and some to spare. (The
+    /// play of 2026-12-29 kept 1024 for minutes with all 147 MB back.)
+    fn settled(&mut self, still_off: u64) {
+        self.held = self.held.min(still_off + TO_SPARE_MB);
     }
 
     /// The queues did not come to rest, nothing was moved: this look does not count, and the next comes soon.
@@ -615,8 +623,12 @@ fn pass(g: &mut Gear) {
     if repairs() {
         speeds.sort_by(f64::total_cmp);
         let half = speeds.get(speeds.len() / 2).copied().unwrap_or(0.0);
-        if !repair(off, unseen, half) {
-            WATCH.lock().unwrap_or_else(|e| e.into_inner()).put_off();
+        let done = repair(off, unseen, half);
+        let mut watch = WATCH.lock().unwrap_or_else(|e| e.into_inner());
+        match done {
+            None => watch.put_off(),
+            Some(still_off) if crate::cardmem::room_back() => watch.settled(still_off >> 20),
+            Some(_) => {}
         }
     }
     if !told() {
@@ -679,17 +691,19 @@ fn chosen<T>(mut off: Vec<(u64, String, T)>, mut room: u64) -> (Vec<T>, BTreeMap
 /// Brings what lies off the card back while there is room, under the system's budget or over it where the card itself
 /// has some free ([`crate::cardfree`]), and with it `unseen`, which may
 /// lie there too: what is on the card is only told so again, which moves nothing. `half`: the middle of the speeds
-/// read, MB/s; low, the card itself is slow and not the memory's place. `false`: the queues did not come to rest.
-fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>, mut unseen: Vec<(u64, String, ID3D12Pageable)>, half: f64) -> bool {
+/// read, MB/s; low, the card itself is slow and not the memory's place. What is still off the card then, in bytes; `None`:
+/// the queues did not come to rest.
+fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>, mut unseen: Vec<(u64, String, ID3D12Pageable)>, half: f64) -> Option<u64> {
     /// Left free under the budget.
     const SPARE: u64 = 96 << 20;
     off.retain(|o| !left_alone(&o.1));
     unseen.retain(|o| !left_alone(&o.1));
     let all: u64 = off.iter().map(|o| o.0).sum();
     let unseen_bytes: u64 = unseen.iter().map(|o| o.0).sum();
-    let Some([budget, used, _, shared]) = crate::host::host().and_then(|h| h.video_memory()) else { return true };
+    let Some([budget, used, _, shared]) = crate::host::host().and_then(|h| h.video_memory()) else { return Some(all) };
     let (room, free) = crate::cardfree::room(budget, used, SPARE);
     let (found, by) = chosen(off, room);
+    let brought: u64 = by.values().sum();
     let by: BTreeMap<String, u64> = by.into_iter().map(|(k, b)| (k, b >> 20)).collect();
     let mut back: Vec<ID3D12Pageable> = unseen.into_iter().map(|o| o.2).collect();
     back.extend(found);
@@ -708,7 +722,11 @@ fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>, mut unseen: Vec<(u64, Str
         half_mb_s = half.round(),
         "vram repair: {by:?}"
     );
-    took.is_some()
+    took?;
+    if brought != 0 {
+        crate::cardmem::brought_back(brought, used, budget);
+    }
+    Some(all - brought)
 }
 
 pub(crate) fn lines() -> bool {
@@ -789,6 +807,22 @@ mod tests {
         assert_eq!(w.held, 512);
         let given: Vec<u64> = (0..12).map(|_| (w.report(1.0, 5000.0), w.held).1).collect();
         assert_eq!((given[4], given[5], given[11], w.looks), (512, 256, 0, 0));
+    }
+
+    #[test]
+    fn no_more_is_held_back_than_is_off_the_card() {
+        let mut w = Watch::NEW;
+        w.held = 1024;
+        // All of it back (the look of 00:58:52), and most of it not.
+        w.settled(0);
+        assert_eq!(w.held, 256);
+        w.held = 1024;
+        w.settled(299);
+        assert_eq!(w.held, 555);
+        // It never holds back more than the look asked for.
+        w.held = 0;
+        w.settled(500);
+        assert_eq!(w.held, 0);
     }
 
     #[test]

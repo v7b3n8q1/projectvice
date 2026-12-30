@@ -41,6 +41,7 @@ mod script_null;
 mod stacks;
 mod threads;
 mod thunks;
+mod titlefix;
 mod tls;
 #[cfg(feature = "diagnostics")]
 mod tls_watch;
@@ -64,6 +65,7 @@ pub use resolve::{ImportResolver, Provenance, Resolution};
 pub use stacks::{dump_stacks, dump_stacks_on_schedule};
 pub use threads::{disable_thread_calls, set_before_detach};
 pub use thunks::UnimplementedPolicy;
+pub use titlefix::install as install_title_fixes;
 pub use tls::title_tls_index;
 #[cfg(feature = "diagnostics")]
 pub use tls_watch::{TlsWatchCounts, tls_watch_counts};

@@ -124,6 +124,43 @@ pub(crate) fn hold_back(bytes: u64) -> u64 {
     HELD_BACK.swap(bytes, Relaxed)
 }
 
+/// `LARP_ROOM_BACK=0`: room on the card is closed as it was up to 0.2.0. There, three things kept it closed with the
+/// card's memory free: a repair held back up to 1 GB whether or not anything was still off the card
+/// (`crate::vramprobe` `Watch::settled`), a full pool kept its textures thinned however much room the card had
+/// ([`Sample::card_room`]), and what a repair brought back over the budget counted as a card too full
+/// ([`brought_back`]).
+pub(crate) fn room_back() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::enabled_by_default("LARP_ROOM_BACK"))
+}
+
+/// Of the use, what a repair brought back past the target into memory that was free on the card
+/// (`crate::cardfree`), in bytes, and when (`crate::host::now_ms`).
+static BROUGHT: AtomicU64 = AtomicU64::new(0);
+static BROUGHT_AT: AtomicU64 = AtomicU64::new(0);
+/// How long the system's count may take to show what was brought back, in milliseconds.
+const BROUGHT_SETTLES_MS: u64 = 2000;
+
+/// A repair brought `bytes` back to the card, whose use was `used` under a budget of `system`. What of it lies past
+/// the target is not taken for a card too full: it was the repair's own doing, and thinning the textures for it and
+/// refusing them room would undo it.
+pub(crate) fn brought_back(bytes: u64, used: u64, system: u64) {
+    if !room_back() {
+        return;
+    }
+    let asked = ASKED.load(Relaxed);
+    let budget = if asked == 0 { system } else { system.min(asked) };
+    let target = Figures { budget, system, used }.target();
+    BROUGHT_AT.store(crate::host::now_ms(), Relaxed);
+    BROUGHT.fetch_max((used + bytes).saturating_sub(target).min(BROUGHT.load(Relaxed) + bytes), Relaxed);
+}
+
+/// What of `brought` still counts with `used` in use and `target` to stay under: never more than lies past the
+/// target, so it goes as the use does and does not come again.
+fn still_brought(brought: u64, used: u64, target: u64) -> u64 {
+    brought.min(used.saturating_sub(target))
+}
+
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
@@ -131,7 +168,8 @@ pub(crate) struct Figures {
     pub(crate) budget: u64,
     /// The system's own budget.
     pub(crate) system: u64,
-    /// The card's own memory in use, by the system's count, and what is left for memory off the card ([`hold_back`]).
+    /// The card's own memory in use, by the system's count, without what a repair put past the target ([`brought_back`])
+    /// and with what is left for memory off the card ([`hold_back`]).
     pub(crate) used: u64,
 }
 
@@ -195,8 +233,19 @@ fn refresh_look(l: &mut Look) {
     l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
         budget: if asked == 0 { system } else { system.min(asked) },
         system,
-        used: used + HELD_BACK.load(Relaxed),
+        used,
     });
+    if let Some(f) = &mut l.figures {
+        let brought = BROUGHT.load(Relaxed);
+        if brought != 0 {
+            let still = still_brought(brought, f.used, f.target());
+            if still < brought && crate::host::now_ms().saturating_sub(BROUGHT_AT.load(Relaxed)) > BROUGHT_SETTLES_MS {
+                _ = BROUGHT.compare_exchange(brought, still, Relaxed, Relaxed);
+            }
+            f.used -= still;
+        }
+        f.used += HELD_BACK.load(Relaxed);
+    }
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     l.placed = 0;
     (l.frame, l.at) = (frame, Some(Instant::now()));
@@ -370,7 +419,14 @@ pub(crate) struct Sample {
     pub(crate) card_over: bool,
     /// The card's use is past the system's VRAM budget (Windows paging risk).
     pub(crate) card_over_budget: bool,
+    /// The card has [`ROOM_FOR_DETAIL`] under its target: a full pool may have more ([`crate::pager`] "The elastic
+    /// budget"), so its being full is no reason to keep the textures thinned.
+    pub(crate) card_room: bool,
 }
+
+/// Room under the target with which thinned textures get their detail back though the pool is full: more than one level
+/// takes at once, so that it is not taken back at once.
+const ROOM_FOR_DETAIL: u64 = 512 << 20;
 
 pub(crate) const MOST_PRESSURE: u32 = 4;
 /// The most the card past its target (but still within the OS budget) raises
@@ -441,7 +497,7 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if s.pool_milli >= 900 || ((s.card_over || s.card_over_budget) && self.level <= card_cap) {
+        if (s.pool_milli >= 900 && !s.card_room) || ((s.card_over || s.card_over_budget) && self.level <= card_cap) {
             // Full but taking what it asks: hold.
             self.calm = 0;
             return None;
@@ -518,7 +574,8 @@ pub(crate) fn pressure_tick(frame: u64) {
     if frame % SUMMARY_FRAMES == 0 {
         summary(p.level, used, budget, refused);
     }
-    let sample = Sample { refused, pool_milli, card_over, card_over_budget };
+    let card_room = room_back() && card.is_some_and(|f| f.used + ROOM_FOR_DETAIL <= f.target());
+    let sample = Sample { refused, pool_milli, card_over, card_over_budget, card_room };
     let mode = thinning();
     let stepped = if mode == Thinning::Auto { p.step(sample) } else { p.step_as(sample, mode) };
     if let Some(level) = stepped {
@@ -606,6 +663,7 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         pools = %pools,
         free_in_layer_heaps_mb = free,
         card_mb = mb(f.used.saturating_sub(HELD_BACK.load(Relaxed))),
+        over_by_repair_mb = BROUGHT.load(Relaxed) >> 20,
         held_back_mb = mb(HELD_BACK.load(Relaxed)),
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
@@ -967,8 +1025,8 @@ mod tests {
     }
 
     // LarpCity PR #5691: the streaming pressure.
-    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_over: false, card_over_budget: false };
-    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_over: false, card_over_budget: false };
+    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_over: false, card_over_budget: false, card_room: false };
+    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_over: false, card_over_budget: false, card_room: false };
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
         (0..frames).filter_map(|_| p.step(s)).collect()
@@ -993,8 +1051,8 @@ mod tests {
 
     #[test]
     fn thinning_off_never_starts_and_sharp_spares_the_nearest_and_waits_for_the_budget() {
-        const OVER_TARGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false };
-        const OVER_BUDGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: true };
+        const OVER_TARGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false, card_room: false };
+        const OVER_BUDGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: true, card_room: false };
         let run = |p: &mut Pressure, s: Sample, mode, frames: u32| (0..frames).filter_map(|_| p.step_as(s, mode)).collect::<Vec<_>>();
         for s in [OVER_TARGET, OVER_BUDGET, PRESSED, CALM] {
             let mut p = Pressure::default();
@@ -1020,8 +1078,32 @@ mod tests {
     fn a_card_with_room_is_never_thinned() {
         let mut p = Pressure::default();
         assert!(run(&mut p, CALM, 10_000).is_empty());
-        assert!(run(&mut p, Sample { refused: 0, pool_milli: 950, card_over: false, card_over_budget: false }, 10_000).is_empty());
+        assert!(run(&mut p, Sample { refused: 0, pool_milli: 950, card_over: false, card_over_budget: false, card_room: false }, 10_000).is_empty());
         assert_eq!(p.level, 0);
+    }
+
+    #[test]
+    fn a_full_pool_gives_detail_back_once_the_card_has_room() {
+        // The pool nearly full, nothing refused.
+        let full = Sample { refused: 0, pool_milli: 931, card_over: false, card_over_budget: false, card_room: false };
+        let mut p = Pressure::default();
+        run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE);
+        assert!(run(&mut p, full, 70_000).is_empty());
+        let levels = run(&mut p, Sample { card_room: true, ..full }, LOWER_FRAMES * 4);
+        assert_eq!(levels, [3, 2, 1, 0]);
+        // Refused again it thins as before, room or not.
+        assert_eq!(run(&mut p, Sample { card_room: true, ..PRESSED }, RAISE_FRAMES), [1]);
+    }
+
+    #[test]
+    fn what_a_repair_put_past_the_target_goes_as_the_use_does() {
+        const MB: u64 = 1 << 20;
+        let target = 6531 * MB;
+        // 400 MB brought back, the use 300 past the target: those 300 count, and no more.
+        assert_eq!(still_brought(400 * MB, 6831 * MB, target), 300 * MB);
+        // More use than the repair's own doing is a card too full.
+        assert_eq!(still_brought(300 * MB, 7031 * MB, target), 300 * MB);
+        assert_eq!(still_brought(300 * MB, 6500 * MB, target), 0);
     }
 
     #[test]
@@ -1031,12 +1113,12 @@ mod tests {
         // Held at the most.
         assert!(run(&mut p, PRESSED, 1000).is_empty());
         // A full pool that takes what it asks for holds the level.
-        assert!(run(&mut p, Sample { refused: 0, pool_milli: 990, card_over: false, card_over_budget: false }, 10_000).is_empty());
+        assert!(run(&mut p, Sample { refused: 0, pool_milli: 990, card_over: false, card_over_budget: false, card_room: false }, 10_000).is_empty());
         assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
         assert_eq!(run(&mut p, CALM, 1), [3]);
         // The card past its target presses as refusals do.
         let mut q = Pressure::default();
-        assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false }, RAISE_FRAMES), [1]);
+        assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false, card_room: false }, RAISE_FRAMES), [1]);
     }
 
     #[test]
@@ -1054,7 +1136,7 @@ mod tests {
     #[test]
     fn a_paging_stall_raises_the_pressure_at_once() {
         // As `pressure_tick` steps it: a stall counts as over the budget.
-        const STALLED: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: true };
+        const STALLED: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: true, card_room: false };
         let mut p = Pressure::default();
         p.paging_stalled();
         assert_eq!(run(&mut p, STALLED, 1), [1], "the first frame after the stall, not the eighth");
@@ -1080,13 +1162,13 @@ mod tests {
 
     #[test]
     fn the_card_past_its_target_thins_far_bands_only_and_holds() {
-        const OVER: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false };
+        const OVER: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false, card_room: false };
         let mut p = Pressure::default();
         // Raised to the card's most and held there, however long.
         assert_eq!(run(&mut p, OVER, 100_000), (1..=CARD_OVER_MOST).collect::<Vec<_>>());
         // Refusals raise past it; the card past its target alone then
         // lowers back to its most, not below.
-        let hot = Sample { refused: 5, pool_milli: 1000, card_over: true, card_over_budget: false };
+        let hot = Sample { refused: 5, pool_milli: 1000, card_over: true, card_over_budget: false, card_room: false };
         assert_eq!(run(&mut p, hot, RAISE_FRAMES * 2), [3, 4]);
         let levels = run(&mut p, OVER, 1_000_000);
         assert_eq!(levels.last(), Some(&CARD_OVER_MOST));
@@ -1095,8 +1177,8 @@ mod tests {
 
     #[test]
     fn the_card_past_its_os_budget_steps_to_max_pressure_and_recovers() {
-        const OVER_BUDGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: true };
-        const OVER_TARGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false };
+        const OVER_BUDGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: true, card_room: false };
+        const OVER_TARGET: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false, card_room: false };
         let mut p = Pressure::default();
         assert_eq!(run(&mut p, OVER_BUDGET, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         assert!(run(&mut p, OVER_BUDGET, 10_000).is_empty());

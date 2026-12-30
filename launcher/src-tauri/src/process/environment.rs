@@ -653,8 +653,10 @@ fn build_for_adapter(
     let hw = crate::hardware::detect();
     let vram_gb = hw.vram_bytes.unwrap_or(0) as f64 / (1u64 << 30) as f64;
     let defaults = crate::hardware::memory_env(hw.vendor_id, hw.gpu.as_deref(), vram_gb);
-    for (key, value) in memory_defaults(defaults, |key| std::env::var_os(key).is_some()) {
-        child.env(key, value);
+    for defaults in [defaults, crate::hardware::picture_env(defaults)] {
+        for (key, value) in memory_defaults(defaults, |key| std::env::var_os(key).is_some()) {
+            child.env(key, value);
+        }
     }
     for (key, value) in &launch.custom_env {
         child.env(key, value);
