@@ -144,6 +144,12 @@ impl Watch {
         self.held = self.held.min(still_off + TO_SPARE_MB);
     }
 
+    /// What is to be held back with `free` MB of the card free beyond what is always left: only what it has not. (The
+    /// play of 2026-12-30 held 1024 with 1406 free, and the textures were thinned to the most for it.)
+    fn holds(&self, free: Option<u64>) -> u64 {
+        self.held.saturating_sub(free.unwrap_or(0))
+    }
+
     /// The queues did not come to rest, nothing was moved: this look does not count, and the next comes soon.
     fn put_off(&mut self) {
         self.looks = self.looks.saturating_sub(1);
@@ -159,9 +165,11 @@ pub(crate) fn watch(own_ms: f64, draws: f64) {
     if !repairs() {
         return;
     }
+    crate::cardfree::start();
+    let free = crate::cardfree::to_spare().map(|free| free >> 20);
     let (look, looks, held) = {
         let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
-        (w.report(own_ms, draws), w.looks, w.held)
+        (w.report(own_ms, draws), w.looks, w.holds(free))
     };
     let before = crate::cardmem::hold_back(held << 20) >> 20;
     if before != held {
@@ -701,6 +709,7 @@ fn repair(mut off: Vec<(u64, String, ID3D12Pageable)>, mut unseen: Vec<(u64, Str
     let all: u64 = off.iter().map(|o| o.0).sum();
     let unseen_bytes: u64 = unseen.iter().map(|o| o.0).sum();
     let Some([budget, used, _, shared]) = crate::host::host().and_then(|h| h.video_memory()) else { return Some(all) };
+    crate::cardfree::found_off(all, used, budget);
     let (room, free) = crate::cardfree::room(budget, used, SPARE);
     let (found, by) = chosen(off, room);
     let brought: u64 = by.values().sum();
@@ -823,6 +832,18 @@ mod tests {
         w.held = 0;
         w.settled(500);
         assert_eq!(w.held, 0);
+    }
+
+    #[test]
+    fn nothing_is_held_back_that_the_card_has_free() {
+        let mut w = Watch::NEW;
+        w.held = 1024;
+        // 1,406 MB free, 384 of them always left; then a card that fills; then one not asked.
+        assert_eq!([Some(1022), Some(300), Some(0), None].map(|free| w.holds(free)), [2, 724, 1024, 1024]);
+        // What was asked for stays: it counts again when the card is full.
+        assert_eq!(w.held, 1024);
+        w.settled(0);
+        assert_eq!(w.holds(Some(706)), 0);
     }
 
     #[test]

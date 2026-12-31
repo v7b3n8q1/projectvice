@@ -33,6 +33,9 @@ mod halves;
 /// A mesh program's own counts (`LARP_MESH_EXACT`, [`super::meshexact`]), a child module likewise.
 #[path = "meshcounts.rs"]
 mod meshcounts;
+/// The console's float operations as an RX 6000 card has them (`LARP_RDNA_FLOAT`).
+#[path = "rdna.rs"]
+mod rdna;
 use super::meshexact::MeshExact;
 
 type Why = &'static str;
@@ -3261,6 +3264,36 @@ fn amd_switch(name: &str) -> bool {
         Some("0") => false,
         _ => host_is_amd(),
     }
+}
+
+/// A switch that is on for RX 6000 cards and off for others unless `name` says `0` or `1`.
+fn rdna2_switch(name: &str) -> bool {
+    match std::env::var(name).ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => host_is_rdna2(),
+    }
+}
+
+/// `LARP_LOCAL_LANE_BITS`: a lane's true or false is not read from another block but made
+/// again there (`Module::lane_bit`). After Coroq's `COROQ_AMD_LOCAL_LANE_BITS`.
+pub fn lane_bits_stay() -> bool {
+    rdna2_switch("LARP_LOCAL_LANE_BITS")
+}
+
+/// `LARP_PLACE_VALUES`: a value several branches make is made once above them, in the compute
+/// programs that get much shorter by it. After Coroq's `COROQ_AMD_PLACE_VALUES`.
+pub fn places_values() -> bool {
+    rdna2_switch("LARP_PLACE_VALUES")
+}
+
+/// `LARP_NEST_JOINS`: how many ways must lead to a block entered from the side for a compute
+/// program's branches to be nested; `None`: never. 16 on RX 6000 cards; `0` turns it off.
+/// After Coroq's `COROQ_NEST_JOINS`.
+pub fn nests_joins() -> Option<usize> {
+    let asked = std::env::var("LARP_NEST_JOINS").ok().and_then(|v| v.trim().parse().ok());
+    let wide: usize = asked.unwrap_or(if host_is_rdna2() { 16 } else { 0 });
+    (wide > 0).then(|| wide.max(2))
 }
 
 /// `LARP_PLAIN_INTS`: bit fields, 24-bit multiply-adds and high products as shifts, masks and
@@ -6498,7 +6531,7 @@ impl<'a> Lower<'a> {
     /// the compare and select DXIL specifies gives either zero.
     fn max_min(&mut self, max: bool, a: V, b: V) -> V {
         let r = self.binary(if max { 35 } else { 36 }, a, b);
-        if self.fast_fp() || host_float_bits() & 1 != 0 {
+        if self.fast_fp() || host_float_bits() & 1 != 0 || rdna::takes(rdna::MAX_MIN) {
             return r;
         }
         let c = self.cur;
@@ -6826,6 +6859,9 @@ impl<'a> Lower<'a> {
             let t = self.binary(36, hi, third);
             return self.binary(35, lo, t);
         }
+        if let Some(r) = self.rdna_med3(a, b, third) {
+            return r;
+        }
         // Native clamp for med3(x, lo_const, hi_const) (ported from longroad 630bdb4 / Darner).
         if host_float_bits() & 4 != 0 {
             let k = [a, b, third].map(|x| self.s.m.float_k(x));
@@ -6968,6 +7004,10 @@ impl<'a> Lower<'a> {
     /// `r > k ? k : r` into `minNum` (`FMNMX`) and swallowing NaN.
     fn fract(&mut self, a: V, threshold: f32, below_one: f32) -> V {
         let r = self.unary(22, a);
+        // (the 32-bit form; a half's largest value under 1.0 is another)
+        if rdna::takes(rdna::FRACT) && below_one == 1.0f32.next_down() {
+            return r;
+        }
         let c = self.cur;
         let limit = self.s.m.f32(threshold.to_bits());
         let k = self.s.m.f32(below_one.to_bits());
@@ -7068,6 +7108,9 @@ impl<'a> Lower<'a> {
             let zero = self.s.m.f32(0);
             let z = self.s.m.cmp(c, pred::OEQ, finite_op, zero);
             return self.s.m.select(c, z, zero, product);
+        }
+        if let Some(product) = self.rdna_legacy(a, b) {
+            return product;
         }
         let product = legacy_product(&mut self.s.m, c, a, b, fast);
         // A class check somewhere keeps the exact form here; the clean-up

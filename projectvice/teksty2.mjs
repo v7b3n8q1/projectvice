@@ -1,9 +1,0 @@
-// Polish for texts vodka-rdna left in English on the pages players see most; no community is promised. Can be run again.
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
-const D = process.argv[2] + '/launcher/src/'
-const a = 'Copy diagnostics and paste them in the ProjectVice community. Personal paths are removed.', b = 'Copy diagnostics and send them to whoever helps you. Personal paths are removed.'
-const own = { pl: 'Skopiuj dane diagnostyczne i wyślij je osobie, która ci pomaga. Osobiste ścieżki są usuwane.', de: 'Kopiere die Diagnosedaten und sende sie der Person, die dir hilft. Persönliche Pfade werden entfernt.', ru: 'Скопируйте данные диагностики и отправьте их тому, кто вам помогает. Личные пути удаляются.' }
-{ const f = D + 'pages/system.ts'; writeFileSync(f, readFileSync(f, 'utf8').replace(a, b)) }
-for (const n of readdirSync(D + 'locales')) { const f = D + 'locales/' + n; let t = readFileSync(f, 'utf8'); const l = t.split('\n').find(x => x.startsWith(`  ${JSON.stringify(a)}:`)); if (l) writeFileSync(f, t.replace(l, () => `  ${JSON.stringify(b)}: ${JSON.stringify(own[n.slice(0, -3)] ?? b)},`)) }
-const pl = { 'FSR version': 'Wersja FSR', 'Script hooks': 'Skrypty (DLL)', 'Add script hook': 'Dodaj skrypt', 'No script hooks added.': 'Nie dodano żadnych skryptów.', 'Add mods': 'Dodaj mody', 'DLLs loaded from their own folders (LARP_SCRIPT_HOOKS), so files beside them load too.': 'Pliki DLL wczytywane z ich własnych folderów (LARP_SCRIPT_HOOKS), razem z plikami, które leżą obok.', 'Mid-range': 'Średnia klasa', 'Entry-level': 'Podstawowa klasa', 'High-end': 'Wysoka klasa' }
-{ const f = D + 'locales/pl.ts'; let t = readFileSync(f, 'utf8'); for (const [k, v] of Object.entries(pl)) { const l = `  ${JSON.stringify(k)}: ${JSON.stringify(k)},`; if (t.includes(l)) t = t.replace(l, () => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},`); else console.log('nie ma:', k) } writeFileSync(f, t) }

@@ -181,7 +181,8 @@
 //! detiled there, on the placing thread, by the full layout of the
 //! description, its upload queued with the handle's exchange, and the handle
 //! is complete at once and never changes its level set (the mip handles'
-//! calls refuse it, counted). Its views are the handle's as for the other
+//! calls refuse it, counted). One of the same bytes as a texture that stands
+//! takes that one ([`same`]). Its views are the handle's as for the other
 //! kinds. Its texture rests in the shader-read and copy-source states
 //! (`crate::texevents::Hosted::for_loaded`): a view and a copy out of it
 //! both read it there with no move.
@@ -234,6 +235,8 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use crate::descriptor::View;
 use crate::texevents::{Hosted, Shape};
+
+mod same;
 
 /// The bit every handle has set and no address has.
 pub const HANDLE: u64 = 1 << 62;
@@ -629,6 +632,8 @@ pub(crate) struct Mips {
     /// By the address of their bytes.
     buffers: BTreeMap<usize, Buffer>,
     store: Store,
+    /// The loaded handles' textures by what is in them ([`same`]).
+    same: same::Same<Hosted>,
 }
 
 static MIPS: Mutex<Option<Mips>> = Mutex::new(None);
@@ -2469,6 +2474,8 @@ fn compact(m: &mut Mips, sparse: &[u64]) -> bool {
         rank: usize,
         hosted: Arc<Hosted>,
         name: Option<Name>,
+        /// Loaded handles': all that show it are here (nothing else holds one), or it is blocked.
+        loaded: bool,
         handles: Vec<u64>,
     }
     let mut groups: HashMap<*const Hosted, Group> = HashMap::new();
@@ -2488,7 +2495,13 @@ fn compact(m: &mut Mips, sparse: &[u64]) -> bool {
         let handle = handle_of(index as u32, slot.generation);
         groups
             .entry(key)
-            .or_insert_with(|| Group { rank: at, hosted: hosted.clone(), name: r.shown_name, handles: Vec::new() })
+            .or_insert_with(|| Group {
+                rank: at,
+                hosted: hosted.clone(),
+                name: r.shown_name,
+                loaded: r.loaded.is_some(),
+                handles: Vec::new(),
+            })
             .handles
             .push(handle);
     }
@@ -2503,7 +2516,7 @@ fn compact(m: &mut Mips, sparse: &[u64]) -> bool {
                         .by_name
                         .get(&name)
                         .is_some_and(|s| Arc::ptr_eq(&s.hosted, &g.hosted) && s.users as usize == g.handles.len()),
-                    None => g.handles.len() == 1,
+                    None => g.loaded || g.handles.len() == 1,
                 }
         })
         .map(|(_, g)| g)
@@ -2528,6 +2541,9 @@ fn compact(m: &mut Mips, sparse: &[u64]) -> bool {
             let Some((first, shape, _)) = r.shown.clone() else { continue };
             exchange(handle, r, first, shape.clone(), new.clone(), std::mem::take(&mut ops));
             r.shown = Some((first, shape, new.clone()));
+            if let Some((glance, whole)) = r.loaded.as_ref().and_then(|l| l.same) {
+                m.same.enter(glance, whole, &new);
+            }
         }
         if let Some(s) = g.name.and_then(|name| m.store.by_name.get_mut(&name))
             && Arc::ptr_eq(&s.hosted, &g.hosted)
@@ -2632,6 +2648,50 @@ struct Loading {
     sent: bool,
     /// A loaded level reader waits here until the worker publishes its upload.
     landing: Option<Arc<Landing>>,
+    /// Under what its texture stands in [`Mips::same`], once it does or was taken from there.
+    same: Option<(same::Glance, same::Whole)>,
+}
+
+/// Loaded handles given a texture that stood already, and the bytes of those textures, since the start.
+static SAME_TAKEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Now: the textures the loaded handles would have more of if each had its own, and their bytes; and how often a
+/// handle was given one that stood, since the start, with the bytes. For the memory line; `None` while the handles
+/// are in use.
+pub(crate) fn same_textures() -> Option<[u64; 4]> {
+    let guard = MIPS.try_lock().ok()?;
+    let mut users: HashMap<*const Hosted, (u64, u64)> = HashMap::new();
+    for r in guard.as_ref()?.slots.iter().filter_map(|s| s.record.as_ref()).filter(|r| r.loaded.is_some()) {
+        if let Some((_, _, hosted)) = &r.shown {
+            let user = users.entry(Arc::as_ptr(hosted)).or_insert_with(|| (0, hosted.bytes().unwrap_or(0)));
+            user.0 += 1;
+        }
+    }
+    let more = users.values().filter(|u| u.0 > 1);
+    let (count, bytes) = more.fold((0, 0), |(n, b), u| (n + u.0 - 1, b + (u.0 - 1) * u.1));
+    Some([count, bytes, SAME_TAKEN[0].load(Relaxed), SAME_TAKEN[1].load(Relaxed)])
+}
+
+/// How a loaded texture of `bytes` that would show as `hosted` is looked for among those on the card, `None` where it
+/// is not; and the one found.
+fn same_on_card(hosted: &Hosted, key: [u32; 14], bytes: &[u8]) -> (Option<same::Glance>, Option<(Arc<Hosted>, same::Whole)>) {
+    // (A texture the title may write is its handle's own.)
+    const WRITTEN: D3D12_RESOURCE_FLAGS = D3D12_RESOURCE_FLAGS(
+        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0
+            | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0
+            | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0,
+    );
+    if !same::on() || (bytes.len() as u64) < same::LEAST || hosted.desc().Flags.0 & WRITTEN.0 != 0 {
+        return (None, None);
+    }
+    let glance = same::Glance::of(key, bytes);
+    if !with_mips(|m| m.same.looks_known(&glance)) {
+        return (Some(glance), None);
+    }
+    let whole = same::whole(bytes);
+    // Its first copy behind every list, so a slot may show it at once and a reader may copy out of it.
+    let found = with_mips(|m| m.same.find(&glance, &whole, |h| h.made().is_some() && h.settled()));
+    (Some(glance), found.map(|h| (h, whole)))
 }
 
 /// Completion of a queued detile. Readers wait without the handles' lock.
@@ -2681,8 +2741,23 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
     add(LOADED_HANDED, 1);
     let key = crate::resource::placed_desc_key(&l.desc);
     let shape = crate::texevents::handle_shape(&key, 0);
-    let hosted = shape.as_deref().and_then(Hosted::for_loaded);
-    if let Some(ref h) = hosted {
+    let mut hosted = shape.as_deref().and_then(Hosted::for_loaded);
+    let has_bytes = l.memory != 0 && l.size != 0;
+    let (mut glance, mut stands) = (None, None);
+    if has_bytes && let Some(h) = &hosted {
+        // SAFETY: committed bytes given by the title's constructor, written
+        // by the storage read before the place.
+        let bytes = unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) };
+        let (looked, found) = same_on_card(h, key, bytes);
+        glance = looked;
+        if let Some((h, whole)) = found {
+            SAME_TAKEN[0].fetch_add(1, Relaxed);
+            SAME_TAKEN[1].fetch_add(h.bytes().unwrap_or(0), Relaxed);
+            stands = glance.map(|glance| (glance, whole));
+            hosted = Some(h);
+        }
+    }
+    if stands.is_none() && let Some(ref h) = hosted {
         made_ahead(h);
     }
     let texture = l.texture;
@@ -2714,14 +2789,18 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
             told: false,
             objects: 0,
             unsent: None,
-            sent: false,
+            // (One that stood is on the card: a level reader copies out of it from the first.)
+            sent: stands.is_some(),
             landing: None,
+            same: stands,
         })),
     };
     let mut job = None;
     let mut upload = None;
-    let has_bytes = l.memory != 0 && l.size != 0;
-    if let (Some(shape), Some(hosted)) = (&shape, &hosted)
+    if let (Some(shape), Some(hosted), true) = (&shape, &hosted, stands.is_some()) {
+        // No detile, no upload: only the exchange below.
+        record.shown = Some((0, shape.clone(), hosted.clone()));
+    } else if let (Some(shape), Some(hosted)) = (&shape, &hosted)
         && has_bytes
     {
         // SAFETY: committed bytes given by the title's constructor, written
@@ -2732,10 +2811,10 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
         if let Some(snapshot) = Snapshot::reserve(bytes) {
             let landing = Arc::new(Landing::default());
             loading.landing = Some(landing.clone());
-            job = Some(LoadedDetile { texture, shape: shape.clone(), hosted: hosted.clone(), snapshot, landing });
+            job = Some(LoadedDetile { texture, shape: shape.clone(), hosted: hosted.clone(), snapshot, landing, glance });
         } else {
             add(FALLBACK, 1);
-            (upload, loading.unsent) = loaded_detile(texture, shape, hosted, bytes);
+            (upload, loading.unsent, _) = loaded_detile(texture, shape, hosted, bytes);
             loading.sent = upload.is_none();
         }
     } else {
@@ -2823,6 +2902,8 @@ struct LoadedDetile {
     hosted: Arc<Hosted>,
     snapshot: Snapshot,
     landing: Arc<Landing>,
+    /// Where its texture is entered among those other handles may take.
+    glance: Option<same::Glance>,
 }
 
 fn send_loaded_detile(handle: u64, job: LoadedDetile) -> Result<(), LoadedDetile> {
@@ -2853,8 +2934,19 @@ fn send_loaded_detile(handle: u64, job: LoadedDetile) -> Result<(), LoadedDetile
 fn run_loaded_detile(handle: u64, job: LoadedDetile) {
     let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if with_mips(|m| record(m, handle).is_ok()) {
-            let (upload, unsent) = loaded_detile(job.texture, &job.shape, &job.hosted, &job.snapshot.0);
+            let (upload, unsent, complete) = loaded_detile(job.texture, &job.shape, &job.hosted, &job.snapshot.0);
+            let entered = upload.is_some() && complete;
             publish_loaded_detile(handle, &job.hosted, upload, unsent);
+            if let Some(glance) = job.glance.filter(|_| entered) {
+                let whole = same::whole(&job.snapshot.0);
+                with_mips(|m| {
+                    // (Released meanwhile, it is on its way out.)
+                    let Ok(r) = record_in(&mut m.slots, handle) else { return };
+                    let Some(loading) = r.loaded.as_mut() else { return };
+                    loading.same = Some((glance, whole));
+                    m.same.enter(glance, whole, &job.hosted);
+                });
+            }
         }
     }));
     if finished.is_err() {
@@ -2880,7 +2972,8 @@ fn publish_loaded_detile(handle: u64, hosted: &Arc<Hosted>, upload: Option<Op>, 
     });
 }
 
-fn loaded_detile(texture: usize, shape: &Arc<Shape>, hosted: &Arc<Hosted>, bytes: &[u8]) -> (Option<Op>, Option<Unsent>) {
+/// The upload, what holds its memory, and whether every level of the texture is in it.
+fn loaded_detile(texture: usize, shape: &Arc<Shape>, hosted: &Arc<Hosted>, bytes: &[u8]) -> (Option<Op>, Option<Unsent>, bool) {
     let layout = shape.layout();
     let mips = layout.desc.mips;
     let d = detile(shape, hosted, (0, mips), 0, bytes, false, None, LOADED_BYTES, false, false);
@@ -2901,7 +2994,7 @@ fn loaded_detile(texture: usize, shape: &Arc<Shape>, hosted: &Arc<Hosted>, bytes
     } else {
         None
     };
-    (d.upload, unsent)
+    (d.upload, unsent, !d.misplaced && missing == 0)
 }
 
 /// Whether `handle` is a loaded handle that lives.

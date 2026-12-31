@@ -83,7 +83,10 @@ fn all_go_into_the_title() {
         assert!(unsafe { fix(base, size) }, "{name} did not go in");
     }
     // SAFETY: the same.
-    unsafe { assert_eq!(fog::at(base, size), Patched::Done) };
+    unsafe {
+        assert_eq!(fog::at(base, size), Patched::Done);
+        assert_eq!(ray_room::at(base, size), Patched::Done);
+    }
     let changed = image.iter().zip(&before).filter(|(now, then)| now != then).count();
     println!("{changed} bytes of the title changed");
     assert!((300..3000).contains(&changed), "{changed}");

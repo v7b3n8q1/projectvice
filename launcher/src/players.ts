@@ -66,6 +66,7 @@ export function statsText({ stats, achievements }: PlayerRecord, translate: Tran
   return {
     time, last,
     fps: stats.lastFps ? translate('{0} FPS', Math.round(stats.lastFps)) : '—',
+    slow: stats.lastSlowFps ? translate('{0} FPS', Math.round(stats.lastSlowFps)) : '—',
     unlocked: achievements.filter(item => item.unlocked).length,
     total: ACHIEVEMENTS.size,
   }

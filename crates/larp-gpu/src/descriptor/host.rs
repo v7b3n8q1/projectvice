@@ -1573,11 +1573,6 @@ impl HostHeap {
         }
     }
 
-    /// Makes slot `index` read nothing: a null view, or a plain sampler.
-    pub(crate) fn make_null(&self, index: u32) {
-        self.make_null_was(index, 0, false);
-    }
-
     /// Makes slot `index` read nothing: a null view matching the kind `was`
     /// previously held (or a null buffer view when `was_buffer` is set), or a
     /// plain sampler.

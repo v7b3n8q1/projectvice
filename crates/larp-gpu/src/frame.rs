@@ -120,6 +120,11 @@ pub fn set_fps_cap(fps: Option<u32>) {
     tracing::info!(?fps, min_interval_us = us, "frame interval: configured base fps cap");
 }
 
+/// The least time between two frames the cap leaves, in microseconds (0: no cap of ours).
+pub(crate) fn least_interval_us() -> u64 {
+    MIN_INTERVAL_US.load(Ordering::Relaxed)
+}
+
 /// Applies a live `frame_rate` cap from the layer's F10 settings menu immediately
 /// and shields the clock against the title's stale `SetFrameIntervalX` calls
 /// emitted during the same settings commit (#219).

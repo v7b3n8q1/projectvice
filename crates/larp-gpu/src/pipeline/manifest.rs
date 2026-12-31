@@ -158,6 +158,22 @@ const VRAM_RUNTIME_ONLY: &[&str] = &[
     "LARP_RT_SLAB_MB",
     "LARP_GEOMETRY_CHUNK_MB",
     "LARP_GEOMETRY_FULLEST_FIRST",
+    "LARP_SAME_TEXTURES",
+    "LARP_ROOM_BACK",
+    "LARP_TWIN_PAGES",
+    "LARP_LIBRARY_MEMORY",
+    "LARP_VRAM_REPAIR",
+    "LARP_VRAM_OVER_BUDGET",
+    "LARP_REAL_ROOM",
+    "LARP_RT_SHRINK",
+    "LARP_SMART_TRIM",
+    // (Nor what is drawn of far away in a heavy place, the title's corrected code and its fog's size.)
+    "LARP_HOLD_RATE",
+    "LARP_HOLD_RENDER",
+    "LARP_XESS_SHARED_INPUTS",
+    "LARP_TITLE_FIXES",
+    "LARP_LIGHT_FOG",
+    "LARP_RT_ROOM",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
@@ -782,6 +798,7 @@ mod tests {
             "LARP_PIPELINE_WAIT_MS", "LARP_PIPELINE_HOLD_PRIORITY", "LARP_WORKER_STACK_MB", "LARP_LOG",
             "LARP_LOG_FILE", "LARP_CARD_TIMES", "LARP_WARM_MANIFEST", "LARP_HIDE_PIPELINE_BANNER",
             "LARP_FG_PACING", "LARP_HDR_PAPER_WHITE", "LARP_HDR_MAX_NITS", "LARP_HDR_REFRESH",
+            "LARP_HOLD_RATE", "LARP_SAME_TEXTURES", "LARP_LIGHT_FOG",
             "LARP_GAME_LANGUAGE", "LARP_WEATHER_FIX", "LARP_RAIN_FIX", "LARP_VSYNC", "LARP_TEARING", "larp_log", "PATH", "LARPX",
             "LARP_SHADER_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs",
         ];

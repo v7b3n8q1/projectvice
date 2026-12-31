@@ -21,12 +21,6 @@ const NR_DLL: &str = "nvngx_dlssnr.dll";
 const NR_ARCHIVE_SIZE: u64 = 745_405_590;
 const NR_MAX_MEMBER: u64 = 276_162_560;
 
-const OG_VODKA_GITHUB_API: &str = "https://api.github.com/repos/skuza-oss/vodka/releases/latest";
-const OG_VODKA_LATEST_PAGE: &str = "https://github.com/skuza-oss/vodka/releases/latest";
-const OG_VODKA_TAG_PAGE: &str = "https://github.com/skuza-oss/vodka/releases/tag/";
-const OG_VODKA_DOWNLOADS: &str = "https://github.com/skuza-oss/vodka/releases/download";
-const OG_VODKA_ZIP_ASSET: &str = "vodka-win64.zip";
-const OG_VODKA_SUMS_ASSET: &str = "SHA256SUMS.txt";
 pub const SHADER_MANIFEST_NAME: &str = "shader-pack-manifest.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,19 +43,6 @@ pub enum ShaderSyncOutcome {
         count: usize,
         removed: usize,
     },
-}
-
-#[derive(Deserialize)]
-struct OgRelease {
-    tag_name: String,
-    #[serde(default)]
-    assets: Vec<OgAsset>,
-}
-
-#[derive(Deserialize)]
-struct OgAsset {
-    name: String,
-    browser_download_url: String,
 }
 
 struct Member {
@@ -96,8 +77,8 @@ enum Source {
     Files {
         base: &'static str,
     },
-    /// The replacement shaders of upstream VODKA's newest release (`sync_latest_shaders`).
-    LatestOgVodkaShaders,
+    /// The replacement shaders that come with ProjectVice ([`local_shaders`]), or those of a release ZIP imported.
+    IncludedShaders,
     /// `vodka-nr-win64.zip` of this fork's release (`install_nr`).
     RdnaNr,
 }
@@ -139,7 +120,7 @@ const PACKAGES: &[Package] = &[
         title: "ProjectVice replacement shaders (latest)",
         detail: "VODKA 0.8.1's corrected shaders, included with ProjectVice. VODKA's own page is gone, so there are no newer ones to download.",
         folder: "shader-replace",
-        source: Source::LatestOgVodkaShaders,
+        source: Source::IncludedShaders,
         members: include!(concat!(env!("OUT_DIR"), "/shader_pack.rs")),
     },
     Package {
@@ -500,7 +481,7 @@ fn status(root: &Path, package: &Package) -> Status {
     let mut title = package.title.to_owned();
     // The synced pack is checked against its own manifest, so a newer
     // upstream release is never called damaged.
-    if matches!(package.source, Source::LatestOgVodkaShaders)
+    if matches!(package.source, Source::IncludedShaders)
         && let Some(manifest) = read_shader_manifest(root)
     {
         title = format!("ProjectVice replacement shaders ({})", manifest.tag);
@@ -939,11 +920,9 @@ fn install_one(
     current: &Status,
     batch: &InstallBatch,
 ) -> Result<()> {
-    if matches!(package.source, Source::LatestOgVodkaShaders) {
+    if matches!(package.source, Source::IncludedShaders) {
         batch.remaining()?;
-        sync_latest_shaders(root, |message, bytes, total| {
-            progress(app, package, message, bytes, total);
-        })?;
+        local_shaders(root)?;
         return Ok(());
     }
     if matches!(package.source, Source::RdnaNr) {
@@ -993,7 +972,7 @@ fn install_one(
             }
             staged
         }
-        Source::LatestOgVodkaShaders | Source::RdnaNr => unreachable!("handled above"),
+        Source::IncludedShaders | Source::RdnaNr => unreachable!("handled above"),
     };
     progress(app, package, "Installing verified files", 0, None);
     guarded_commit(&dir, staged, Some(batch))
@@ -1022,7 +1001,7 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>, batch: &InstallBa
     if let Some(id) = id {
         let package = lookup(id)?;
         let current = status(root, package);
-        let needed = if matches!(package.source, Source::LatestOgVodkaShaders) {
+        let needed = if matches!(package.source, Source::IncludedShaders) {
             !automatic || current.status != State::Verified || read_shader_manifest(root).is_none()
         } else if automatic {
             current.status.needs_bulk_install()
@@ -1037,7 +1016,7 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>, batch: &InstallBa
     let mut errors = Vec::new();
     for package in bulk_packages() {
         let current = status(root, package);
-        let needed = if matches!(package.source, Source::LatestOgVodkaShaders) {
+        let needed = if matches!(package.source, Source::IncludedShaders) {
             current.status != State::Verified || read_shader_manifest(root).is_none()
         } else {
             current.status.needs_bulk_install()
@@ -1070,14 +1049,14 @@ pub fn import(app: &AppHandle, root: &Path, id: &str, files: &[PathBuf]) -> Resu
             extract_nr(source, root, None)?;
             continue;
         }
-        if matches!(package.source, Source::LatestOgVodkaShaders) {
+        if matches!(package.source, Source::IncludedShaders) {
             ensure!(
                 display.to_ascii_lowercase().ends_with(".zip"),
                 "Choose a ProjectVice release archive (.zip) containing shader-replace/"
             );
             let previous = read_shader_manifest(root);
             let (archive_sha, extracted) =
-                extract_og_shaders(source, &dir, None).with_context(|| {
+                extract_shaders(source, &dir, None).with_context(|| {
                     format!(
                         "{display} is not a valid ProjectVice release archive containing shader-replace/"
                     )
@@ -1150,24 +1129,6 @@ pub fn has_local_shaders(dir: &Path) -> bool {
         })
 }
 
-fn allowed_shader_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest.split('/').next().unwrap_or("");
-    if host.contains('@') || host.contains(':') {
-        return false;
-    }
-    matches!(
-        host.to_ascii_lowercase().as_str(),
-        "github.com"
-            | "api.github.com"
-            | "objects.githubusercontent.com"
-            | "release-assets.githubusercontent.com"
-            | "codeload.github.com"
-    )
-}
-
 fn parse_checksum(contents: &str, filename: &str) -> Option<String> {
     for line in contents.lines() {
         let trimmed = line.trim();
@@ -1207,88 +1168,17 @@ fn valid_shader_entry_name(entry_name: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
-fn manifest_files_verified(dir: &Path, manifest: &ShaderManifest) -> bool {
-    !manifest.files.is_empty()
-        && manifest.files.iter().all(|(name, expected)| {
-            let file = dir.join(name);
-            file.is_file()
-                && File::open(file)
-                    .ok()
-                    .and_then(|f| hash(f, MAX_MEMBER).ok())
-                    .is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
-        })
-}
-
-fn fetch_og_release(client: &reqwest::blocking::Client) -> Result<(OgRelease, &'static str)> {
-    let mut errors = Vec::new();
-    for (source, url) in [("GitHub", OG_VODKA_GITHUB_API)] {
-        let mut request = client
-            .get(url)
-            .header("Accept", "application/vnd.github+json");
-        if source == "GitHub" {
-            request = request.header("X-GitHub-Api-Version", "2022-11-28");
-        }
-        match request
-            .send()
-            .and_then(|resp| resp.error_for_status())
-            .and_then(|resp| resp.text())
-            .map_err(anyhow::Error::from)
-            .and_then(|body| serde_json::from_str::<OgRelease>(&body).map_err(anyhow::Error::from))
-        {
-            Ok(release) if !release.tag_name.trim().is_empty() => return Ok((release, source)),
-            Ok(_) => errors.push(format!("{source}: release response had no tag_name")),
-            Err(err) => errors.push(format!("{source}: {err}")),
-        }
-    }
-    // The API allows 60 calls an hour without a token (403 "rate limit exceeded" past
-    // that). The release page is not counted against it: its redirect names the tag, and
-    // the two assets are at fixed download URLs.
-    match og_release_from_page(client) {
-        Ok(release) => return Ok((release, "GitHub release page")),
-        Err(err) => errors.push(format!("GitHub release page: {err}")),
-    }
-    bail!(
-        "Could not check latest OG VODKA release (skuza-oss/vodka): {}",
-        errors.join("; ")
-    )
-}
-
-/// The latest release's tag from where `releases/latest` redirects, with the shader zip and
-/// its checksums at their download URLs.
-fn og_release_from_page(client: &reqwest::blocking::Client) -> Result<OgRelease> {
-    let resp = client.get(OG_VODKA_LATEST_PAGE).send()?.error_for_status()?;
-    let tag = og_tag_from_url(resp.url().as_str())
-        .ok_or_else(|| anyhow!("the release page did not lead to a tag ({})", resp.url()))?;
-    let asset = |name: &str| OgAsset {
-        name: name.to_owned(),
-        browser_download_url: format!("{OG_VODKA_DOWNLOADS}/{tag}/{name}"),
-    };
-    Ok(OgRelease {
-        assets: vec![asset(OG_VODKA_ZIP_ASSET), asset(OG_VODKA_SUMS_ASSET)],
-        tag_name: tag,
-    })
-}
-
-/// `…/releases/tag/<tag>` → `<tag>`, for a tag of the characters release tags use.
-fn og_tag_from_url(url: &str) -> Option<String> {
-    let tag = url.split('?').next()?.strip_prefix(OG_VODKA_TAG_PAGE)?.trim_end_matches('/');
-    (!tag.is_empty()
-        && tag.len() <= 64
-        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
-    .then(|| tag.to_owned())
-}
-
-fn extract_og_shaders(
+fn extract_shaders(
     mut archive: impl Read + Seek,
     dir: &Path,
     expected_archive_sha: Option<&str>,
 ) -> Result<(String, Vec<(String, String, NamedTempFile)>)> {
     let actual_archive_sha = hash(&mut archive, MAX_DOWNLOAD)?;
     if let Some(expected) = expected_archive_sha {
-        verify(&actual_archive_sha, expected, OG_VODKA_ZIP_ASSET)?;
+        verify(&actual_archive_sha, expected, "The shader archive")?;
     }
     archive.seek(SeekFrom::Start(0))?;
-    let mut zip = ZipArchive::new(archive).context("Opening OG VODKA release archive")?;
+    let mut zip = ZipArchive::new(archive).context("Opening the release archive")?;
     let mut staged = Vec::new();
     let mut seen = HashSet::new();
     for index in 0..zip.len() {
@@ -1314,7 +1204,7 @@ fn extract_og_shaders(
         staged
             .iter()
             .any(|(name, _, _)| name.to_ascii_lowercase().ends_with(".dxil")),
-        "OG VODKA release archive contained no shader-replace/*.dxil files"
+        "The release archive contained no shader-replace/*.dxil files"
     );
     Ok((actual_archive_sha, staged))
 }
@@ -1519,93 +1409,18 @@ pub fn install_nr(root: &Path, mut on_progress: impl FnMut(&str, u64, Option<u64
     Ok(())
 }
 
-/// Checks the latest release on OG VODKA (`skuza-oss/vodka` on GitHub)
-/// and updates `root/shader-replace/` if a newer release is published or any
-/// local shader file is missing or modified.
-pub fn sync_latest_shaders(
-    root: &Path,
-    mut on_progress: impl FnMut(&str, u64, Option<u64>),
-) -> Result<ShaderSyncOutcome> {
-    let client = reqwest::blocking::Client::builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(300))
-        .user_agent(format!(
-            "ProjectVice-Launcher/{}",
-            crate::updater::CURRENT_VERSION
-        ))
-        .build()?;
-    on_progress(
-        "Checking latest OG VODKA shaders (skuza-oss/vodka)…",
-        0,
-        None,
-    );
-    let (release, source) = fetch_og_release(&client)?;
-    let tag = release.tag_name.trim().to_owned();
-    let zip_asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case(OG_VODKA_ZIP_ASSET))
-        .ok_or_else(|| anyhow!("OG VODKA {tag} ({source}) has no {OG_VODKA_ZIP_ASSET} asset"))?;
-    let sums_asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case(OG_VODKA_SUMS_ASSET))
-        .ok_or_else(|| anyhow!("OG VODKA {tag} ({source}) has no {OG_VODKA_SUMS_ASSET} asset"))?;
+/// The replacement shaders that came with ProjectVice, as they are: nothing is asked of the net. (Up to 0.3.0 every start
+/// asked another project's release page for newer ones, which would have replaced ours. That page is closed.)
+pub fn local_shaders(root: &Path) -> Result<ShaderSyncOutcome> {
     ensure!(
-        allowed_shader_url(&zip_asset.browser_download_url),
-        "Refusing untrusted OG VODKA archive URL"
+        has_local_shaders(&root.join("shader-replace")),
+        "The shader-replace folder beside ProjectVice.exe is missing or empty. Install ProjectVice again, or import its release ZIP here."
     );
-    ensure!(
-        allowed_shader_url(&sums_asset.browser_download_url),
-        "Refusing untrusted OG VODKA checksums URL"
-    );
-
-    let sums_text = client
-        .get(&sums_asset.browser_download_url)
-        .send()
-        .context("Fetching OG VODKA SHA256SUMS.txt")?
-        .error_for_status()
-        .context("Fetching OG VODKA SHA256SUMS.txt")?
-        .text()
-        .context("Reading OG VODKA SHA256SUMS.txt")?;
-    let expected_sha = parse_checksum(&sums_text, OG_VODKA_ZIP_ASSET).ok_or_else(|| {
-        anyhow!("OG VODKA {tag} SHA256SUMS.txt did not list {OG_VODKA_ZIP_ASSET}")
-    })?;
-
-    let dir = root.join("shader-replace");
-    let previous = read_shader_manifest(root);
-    if let Some(ref prev) = previous
-        && prev.tag == tag
-        && prev.archive_sha256.eq_ignore_ascii_case(&expected_sha)
-        && manifest_files_verified(&dir, prev)
-    {
-        return Ok(ShaderSyncOutcome::UpToDate {
-            tag,
-            count: prev.files.len(),
-        });
-    }
-
-    let made = !dir.exists();
-    fs::create_dir_all(&dir)?;
-    let result = (|| {
-        let label = format!("Downloading OG VODKA {tag} shaders");
-        let archive = download_stream(
-            &client,
-            &dir,
-            &zip_asset.browser_download_url,
-            &label,
-            &mut on_progress,
-        )?;
-        on_progress(&format!("Verifying OG VODKA {tag} shaders…"), 0, None);
-        let (archive_sha, staged) = extract_og_shaders(archive, &dir, Some(&expected_sha))?;
-        on_progress(&format!("Installing OG VODKA {tag} shaders…"), 0, None);
-        install_extracted_shaders(root, &dir, tag, archive_sha, staged, previous.as_ref())
-    })();
-    if result.is_err() && made {
-        let _ = fs::remove_dir(&dir);
-    }
-    result
+    let manifest = read_shader_manifest(root);
+    Ok(ShaderSyncOutcome::UpToDate {
+        count: manifest.as_ref().map_or(0, |m| m.files.len()),
+        tag: manifest.map_or_else(|| "included".to_owned(), |m| m.tag),
+    })
 }
 
 #[cfg(test)]
@@ -1909,39 +1724,7 @@ mod tests {
     }
 
     #[test]
-    fn allowed_shader_url_accepts_only_trusted_https_hosts() {
-        assert!(allowed_shader_url(
-            "https://github.com/skuza-oss/vodka/releases/download/v0.7.1/vodka-win64.zip"
-        ));
-        assert!(allowed_shader_url(
-            "https://release-assets.githubusercontent.com/abc/vodka-win64.zip"
-        ));
-        assert!(!allowed_shader_url(
-            "https://mirror.example/skuza/vodka/releases/download/v0.7.1/vodka-win64.zip"
-        ));
-        assert!(!allowed_shader_url(
-            "http://github.com/skuza-oss/vodka/releases/download/v0.7.1/vodka-win64.zip"
-        ));
-        assert!(!allowed_shader_url(
-            "https://github.com@evil.example/vodka-win64.zip"
-        ));
-        assert!(!allowed_shader_url("https://evil.example/vodka-win64.zip"));
-    }
-
-    #[test]
-    fn the_release_page_redirect_names_the_tag() {
-        assert_eq!(
-            og_tag_from_url("https://github.com/skuza-oss/vodka/releases/tag/v0.8.1").as_deref(),
-            Some("v0.8.1")
-        );
-        assert_eq!(og_tag_from_url("https://github.com/skuza-oss/vodka/releases/tag/v0.8.1/?x=1").as_deref(), Some("v0.8.1"));
-        assert_eq!(og_tag_from_url("https://github.com/skuza-oss/vodka/releases"), None);
-        assert_eq!(og_tag_from_url("https://github.com/skuza-oss/vodka/releases/tag/../x"), None);
-        assert_eq!(og_tag_from_url("https://example.com/skuza-oss/vodka/releases/tag/v1"), None);
-    }
-
-    #[test]
-    fn og_shader_extract_and_install_updates_manifest_and_prunes_retired_files() {
+    fn shader_extract_and_install_updates_manifest_and_prunes_retired_files() {
         use std::io::Cursor;
         use zip::write::SimpleFileOptions;
 
@@ -1967,7 +1750,7 @@ mod tests {
             ("shader-replace/old.pixel.dxil", b"v1-old"),
         ]);
         let sha1 = hash(Cursor::new(&z1), MAX_DOWNLOAD).unwrap();
-        let (actual1, staged1) = extract_og_shaders(Cursor::new(&z1), &dir, Some(&sha1)).unwrap();
+        let (actual1, staged1) = extract_shaders(Cursor::new(&z1), &dir, Some(&sha1)).unwrap();
         let out1 =
             install_extracted_shaders(root.path(), &dir, "v0.7.0".into(), actual1, staged1, None)
                 .unwrap();
@@ -1993,7 +1776,7 @@ mod tests {
             ("shader-replace/bbbb.compute.dxil", b"v2-b"),
         ]);
         let sha2 = hash(Cursor::new(&z2), MAX_DOWNLOAD).unwrap();
-        let (actual2, staged2) = extract_og_shaders(Cursor::new(&z2), &dir, Some(&sha2)).unwrap();
+        let (actual2, staged2) = extract_shaders(Cursor::new(&z2), &dir, Some(&sha2)).unwrap();
         let out2 = install_extracted_shaders(
             root.path(),
             &dir,

@@ -63,7 +63,7 @@ fn windows_catalog_is_ordered_and_lookup_accepts_only_exact_package_ids() {
             assert!(!item.missing.is_empty());
             assert!(matches!(
                 lookup(id).unwrap().source,
-                Source::LatestOgVodkaShaders
+                Source::IncludedShaders
             ));
             continue;
         }
@@ -82,7 +82,7 @@ fn windows_catalog_is_ordered_and_lookup_accepts_only_exact_package_ids() {
                 assert!(valid_hash(pin), "{id}");
                 (url, "pinned")
             }
-            Source::LatestOgVodkaShaders | Source::RdnaNr => unreachable!("checked above"),
+            Source::IncludedShaders | Source::RdnaNr => unreachable!("checked above"),
         };
         assert!(url.starts_with("https://"));
         assert_eq!(source, policy, "{id}");

@@ -774,3 +774,6 @@ mod tests {
         assert_eq!((i.hdr, i.depth_inverted, i.auto_exposure, i.vectors_at_output), (false, false, false, true));
     }
 }
+
+#[cfg(test)]
+mod bench_tests;

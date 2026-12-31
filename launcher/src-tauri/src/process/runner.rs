@@ -37,67 +37,12 @@ pub(super) fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Ou
     ));
 }
 
-/// Pulls the latest replacement shaders from upstream VODKA (`skuza-oss/vodka`)
-/// into `root/shader-replace/` before Play or Prepare Shaders, unless a custom
-/// `shader_replace` folder is set. Offline, the existing local shaders stay.
-pub(super) fn sync_latest_og_shaders(
-    config: &Config,
-    root: &Path,
-    output: &mut Output,
-) -> Result<()> {
-    if !config.paths.shader_replace.as_os_str().is_empty() {
-        return Ok(());
+/// The replacement shaders must be there before Play or Prepare Shaders, unless a custom `shader_replace` folder is set.
+pub(super) fn require_shaders(config: &Config, root: &Path) -> Result<()> {
+    if config.paths.shader_replace.as_os_str().is_empty() {
+        crate::runtimes::local_shaders(root)?;
     }
-    output.message("Checking latest OG VODKA shaders…");
-    match crate::runtimes::sync_latest_shaders(root, |message, bytes, total| {
-        if let Some(total) = total.filter(|&t| t > 0) {
-            let pct = (bytes.saturating_mul(100) / total).min(100);
-            output.message(format!("{message} ({pct}%)"));
-        } else {
-            output.message(message);
-        }
-    }) {
-        Ok(crate::runtimes::ShaderSyncOutcome::UpToDate { tag, count }) => {
-            output.note(format!(
-                "OG VODKA replacement shaders are up to date ({tag}, {count} files)."
-            ));
-            Ok(())
-        }
-        Ok(crate::runtimes::ShaderSyncOutcome::Updated {
-            previous_tag,
-            tag,
-            count,
-            removed,
-        }) => {
-            let detail = match previous_tag {
-                Some(prev) if prev != tag => format!("{prev} -> {tag}"),
-                _ => tag,
-            };
-            let pruned = if removed > 0 {
-                format!(", {removed} retired removed")
-            } else {
-                String::new()
-            };
-            output.note(format!(
-                "Updated OG VODKA replacement shaders ({detail}, {count} files{pruned})."
-            ));
-            Ok(())
-        }
-        Err(error) => {
-            let dir = root.join("shader-replace");
-            if crate::runtimes::has_local_shaders(&dir) {
-                output.note(format!(
-                    "Warning: could not check latest OG VODKA shaders ({error:#}); continuing with existing local shader-replace/."
-                ));
-                Ok(())
-            } else {
-                anyhow::bail!(
-                    "Missing 'shader-replace' folder next to ProjectVice.exe ({}) and could not download the latest OG VODKA shaders: {error:#}",
-                    dir.display()
-                );
-            }
-        }
-    }
+    Ok(())
 }
 
 /// Whether this Play is a safe start: the marker is there. It is removed as
@@ -599,7 +544,7 @@ impl Runner {
                         bindings.display()
                     ));
                 }
-                sync_latest_og_shaders(config, root, output)?;
+                require_shaders(config, root)?;
                 self.check_cancelled()?;
                 warn_foreign_shaders(config, root, output);
                 if nvidia {
@@ -614,7 +559,7 @@ impl Runner {
                 }
             }
             Kind::Shaders => {
-                sync_latest_og_shaders(config, root, output)?;
+                require_shaders(config, root)?;
                 self.check_cancelled()?;
                 warn_foreign_shaders(config, root, output);
             }

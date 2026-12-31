@@ -180,6 +180,9 @@ struct State {
     live: bool,
     /// The title's first apply was seen.
     applied: bool,
+    /// What is left of the draw distance while the rate is held in a heavy place
+    /// (`larp_gpu::hold`), as last put in the block; 1: all of it.
+    held: f64,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -236,6 +239,8 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 const BLUR_SCALE_KEY: &str = "motion_blur_scale";
 /// The divisor the title's current block was given (1: none).
 static BLUR_DIVISOR_PUT: AtomicU32 = AtomicU32::new(1);
+/// [`State::held`], for [`asking`] to compare without the lock (an `f32`'s bits).
+static HELD_PUT: AtomicU32 = AtomicU32::new(0x3F80_0000);
 /// The bits of the scaled value last written, so an apply does not take
 /// it for the title's own (0: none written).
 static BLUR_PUT_BITS: AtomicU32 = AtomicU32::new(0);
@@ -755,7 +760,18 @@ pub fn load(path: PathBuf) {
         manager: None,
         live: false,
         applied: false,
+        held: 1.0,
     });
+}
+
+#[test]
+fn a_held_draw_distance_stays_between_the_least_and_the_players() {
+    assert_eq!(held_draw_scale(None, 1.0), None);
+    assert_eq!(held_draw_scale(Some(0.8), 1.0), Some(0.8));
+    assert_eq!(held_draw_scale(None, 0.5), Some(0.5));
+    assert_eq!(held_draw_scale(Some(0.8), 0.5), Some(0.4));
+    assert_eq!(held_draw_scale(Some(0.5), 0.5), Some(HELD_LEAST));
+    assert_eq!(held_draw_scale(Some(0.2), 0.5), Some(0.2));
 }
 
 /// The output size this run asks for (the environment's); `None` where the
@@ -1037,6 +1053,19 @@ fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
         .and_then(Opt::written)
 }
 
+/// The least draw distance a heavy place brings it down to (less is left where the player
+/// asks for less).
+const HELD_LEAST: f64 = 0.35;
+
+/// The player's draw distance with `held` of it left; `None`: the title's own.
+fn held_draw_scale(player: Option<f64>, held: f64) -> Option<f64> {
+    if held >= 1.0 {
+        return player;
+    }
+    let whole = player.unwrap_or(1.0);
+    Some((whole * held).max(whole.min(HELD_LEAST)))
+}
+
 /// Scales un-overridden draw-distance fields (`lod_scale`, `grass_lod`,
 /// and inverse `small_cull_threshold` for `< 1.0`) from their captured base `o.title`,
 /// or restores `o.title` when `scale` is `None`.
@@ -1099,7 +1128,7 @@ pub unsafe fn applying(block: *mut u8) {
     let Some(s) = guard.as_mut() else { return };
     let first = !s.applied;
     s.applied = true;
-    let draw_scale = draw_scale_value(&s.opts);
+    let draw_scale = held_draw_scale(draw_scale_value(&s.opts), s.held);
     let mut ours = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
@@ -1403,7 +1432,9 @@ pub unsafe fn asking(manager: usize) {
     }
     // Frame generation turned on, off or to another count: the blur follows.
     let blur_due = blur_divisor() != BLUR_DIVISOR_PUT.load(Ordering::Relaxed);
-    if !QUEUED.load(Ordering::Acquire) && !blur_due {
+    let held = larp_gpu::hold::draw_distance();
+    let held_due = held.to_bits() != HELD_PUT.load(Ordering::Relaxed);
+    if !QUEUED.load(Ordering::Acquire) && !blur_due && !held_due {
         return;
     }
     #[cfg(feature = "diagnostics")]
@@ -1432,6 +1463,14 @@ pub unsafe fn asking(manager: usize) {
     let mut given = Vec::new();
     let mut live_frame_rate: Option<Option<u32>> = None;
     let mut recalc_draw_scale = false;
+    // Not before the title's first apply, which reads its own values.
+    if held_due && s.applied {
+        s.held = f64::from(held);
+        HELD_PUT.store(held.to_bits(), Ordering::Relaxed);
+        crate::population::held_changed();
+        recalc_draw_scale = true;
+        given.push(format!("{:.0}% of the draw distance (LARP_HOLD_RATE)", held * 100.0));
+    }
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
@@ -1461,7 +1500,7 @@ pub unsafe fn asking(manager: usize) {
         }
     }
     if recalc_draw_scale {
-        let scale = draw_scale_value(&s.opts);
+        let scale = held_draw_scale(draw_scale_value(&s.opts), s.held);
         // SAFETY: our copy, BLOCK_SIZE bytes.
         unsafe { apply_draw_scale(block, &s.opts, scale) };
     }
@@ -2087,6 +2126,7 @@ mod tests {
             manager: None,
             live: false,
             applied: false,
+            held: 1.0,
         });
         ours(def.target, Some(0.0));
 

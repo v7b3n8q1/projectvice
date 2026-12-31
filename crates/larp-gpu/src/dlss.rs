@@ -74,6 +74,8 @@ const DEFAULT: u32 = u32::MAX;
 /// output size (an `f32`'s bits).
 static ASKED_UPSCALER: AtomicU32 = AtomicU32::new(DEFAULT);
 static ASKED_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
+/// What [`crate::hold`] leaves of the scale asked for (an `f32`'s bits; 1: all of it).
+static HELD_SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000);
 
 /// What the title is answered with: the scale's bits, the upscaler above
 /// them ([`UPSCALER_SHIFT`]); nothing until the title first asks.
@@ -145,7 +147,7 @@ fn asked_for() -> u64 {
 /// (`+0x2219650`) on a Series S rendering at the output's size (Native /
 /// DLAA), so there a native scale is answered as Quality (0.667).
 fn asked_scale() -> f32 {
-    let scale = f32::from_bits(ASKED_SCALE.load(Relaxed));
+    let scale = held_scale(f32::from_bits(ASKED_SCALE.load(Relaxed)), f32::from_bits(HELD_SCALE.load(Relaxed)));
     if scale >= NATIVE && crate::console::current() == crate::console::Console::SeriesS {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -181,6 +183,25 @@ pub fn missing(upscaler: u32, why: &str) {
 /// reset.
 pub fn ask_scale(scale: f64) {
     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+}
+
+/// Leaves `part` of the scale asked for, until told otherwise ([`crate::hold`]); taken at the
+/// title's frame reset, as a choice of the player's is.
+pub(crate) fn hold_scale(part: f32) {
+    HELD_SCALE.store(part.to_bits(), Relaxed);
+}
+
+/// `part` of `scale`, but not under half the output's size where the player asks for more.
+fn held_scale(scale: f32, part: f32) -> f32 {
+    if part >= 1.0 { scale } else { (scale * part).max(scale.min(0.5)) }
+}
+
+#[test]
+fn a_held_scale_stays_between_half_and_the_players() {
+    assert_eq!(held_scale(0.58, 1.0), 0.58);
+    assert_eq!(held_scale(0.58, 0.862), 0.5);
+    assert!((held_scale(0.667, 0.862) - 0.575).abs() < 0.001);
+    assert_eq!(held_scale(0.333, 0.862), 0.333);
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and

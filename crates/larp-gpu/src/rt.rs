@@ -2999,15 +2999,30 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
 // the rule. On the console a rehydrate unpacks a few bytes; here it is a full build, in a new range where the
 // structure had been compacted, so the memory grew with it, from some 350 to 930 MB. What such a call asks for
 // stands already: the same blob, geometries and transforms, over memory not taken back since. The first
-// [`BUILDS_AS_ASKED`] are made all the same: the first may have read inputs still on their way to the card.
+// [`BUILDS_AS_ASKED`] are made all the same: the first may have read inputs still on their way to the card. One made
+// [`SETTLED_FRAMES`] after the inputs were first seen read them whole, and is the last.
 
 /// Builds of one structure from the same inputs before the next such call is passed over.
 const BUILDS_AS_ASKED: u32 = 3;
+/// Frames after which what a structure is built from has reached the card: more than are ever under way at once.
+const SETTLED_FRAMES: u64 = 8;
 /// Geometries of a structure looked at; one with more is built every time.
 const KNOWN_GEOMETRIES: u32 = 64;
 
-/// By title address: what the last rehydrate there was asked to build from ([`asked_for`]), and how often in a row.
-static ASKED_FOR: Mutex<BTreeMap<u64, (u64, u32)>> = Mutex::new(BTreeMap::new());
+/// The rehydrates in a row at one address from the same inputs.
+#[derive(Clone, Copy)]
+struct Asked {
+    /// What they build from ([`asked_for`]).
+    what: u64,
+    times: u32,
+    /// The title's frame at the first.
+    since: u64,
+    /// One came [`SETTLED_FRAMES`] after it.
+    settled: bool,
+}
+
+/// By title address: what was asked for there last.
+static ASKED_FOR: Mutex<BTreeMap<u64, Asked>> = Mutex::new(BTreeMap::new());
 
 /// Since the last memory line: rehydrates asked for, those of them for what the last one there was, those
 /// passed over, and those whose inputs could not be told.
@@ -3069,15 +3084,22 @@ fn asked_for(dest: u64, inputs: u64, memory: impl Fn(u64, u64) -> Option<u64>) -
     Some(h.finish())
 }
 
-/// Counts a rehydrate asked for at `at` from `what`: how often in a row it was the same.
-fn times_asked(asked: &mut BTreeMap<u64, (u64, u32)>, at: u64, what: Option<u64>) -> u32 {
+/// Counts a rehydrate asked for at `at` from `what` in frame `now`: how often in a row it was the same, and whether one
+/// before it was made of inputs that had settled.
+fn times_asked(asked: &mut BTreeMap<u64, Asked>, at: u64, what: Option<u64>, now: u64) -> (u32, bool) {
     let Some(what) = what else {
         asked.remove(&at);
-        return 1;
+        return (1, false);
     };
-    let entry = asked.entry(at).or_insert((what, 0));
-    *entry = if entry.0 == what { (what, entry.1.saturating_add(1)) } else { (what, 1) };
-    entry.1
+    let anew = Asked { what, times: 0, since: now, settled: false };
+    let entry = asked.entry(at).or_insert(anew);
+    if entry.what != what {
+        *entry = anew;
+    }
+    entry.times = entry.times.saturating_add(1);
+    let before = entry.settled;
+    entry.settled |= now.saturating_sub(entry.since) >= SETTLED_FRAMES;
+    (entry.times, before)
 }
 
 /// Whether the rehydrate at `dest` of `inputs` would build what stands there already.
@@ -3090,12 +3112,13 @@ fn stands_as_asked(dest: u64, inputs: u64) -> bool {
     if what.is_none() {
         AGAIN[3].fetch_add(1, Ordering::Relaxed);
     }
-    let times = times_asked(&mut ASKED_FOR.lock().unwrap_or_else(|e| e.into_inner()), dest, what);
+    let now = crate::frame::current();
+    let (times, settled) = times_asked(&mut ASKED_FOR.lock().unwrap_or_else(|e| e.into_inner()), dest, what, now);
     if times > 1 {
         AGAIN[1].fetch_add(1, Ordering::Relaxed);
     }
     // (One whose list is not submitted yet may run behind a trace of this one.)
-    let stands = times > BUILDS_AS_ASKED
+    let stands = (settled || times > BUILDS_AS_ASKED)
         && !builds_the_same_again()
         && map_read()
             .as_ref()
@@ -3171,11 +3194,26 @@ mod asked_again_tests {
     #[test]
     fn asks_count_in_a_row_and_start_anew_with_other_inputs() {
         let mut asked = BTreeMap::new();
-        assert_eq!((0..4).map(|_| times_asked(&mut asked, 9, Some(1))).collect::<Vec<_>>(), [1, 2, 3, 4]);
-        assert_eq!(times_asked(&mut asked, 9, Some(2)), 1);
-        assert_eq!(times_asked(&mut asked, 8, Some(2)), 1);
-        assert_eq!(times_asked(&mut asked, 9, None), 1);
-        assert_eq!(times_asked(&mut asked, 9, Some(2)), 1);
+        assert_eq!((0..4).map(|_| times_asked(&mut asked, 9, Some(1), 5)).collect::<Vec<_>>(), [1, 2, 3, 4].map(|n| (n, false)));
+        assert_eq!(times_asked(&mut asked, 9, Some(2), 5), (1, false));
+        assert_eq!(times_asked(&mut asked, 8, Some(2), 5), (1, false));
+        assert_eq!(times_asked(&mut asked, 9, None, 5), (1, false));
+        assert_eq!(times_asked(&mut asked, 9, Some(2), 5), (1, false));
+    }
+
+    #[test]
+    fn one_build_of_settled_inputs_is_the_last() {
+        let mut asked = BTreeMap::new();
+        assert_eq!(times_asked(&mut asked, 9, Some(1), 100), (1, false));
+        // Soon after: the inputs may not have been there yet.
+        assert_eq!(times_asked(&mut asked, 9, Some(1), 100 + SETTLED_FRAMES - 1), (2, false));
+        // This one is built, and none after it.
+        assert_eq!(times_asked(&mut asked, 9, Some(1), 100 + SETTLED_FRAMES), (3, false));
+        assert_eq!(times_asked(&mut asked, 9, Some(1), 101 + SETTLED_FRAMES), (4, true));
+        // Other inputs start anew.
+        assert_eq!(times_asked(&mut asked, 9, Some(2), 200), (1, false));
+        assert_eq!(times_asked(&mut asked, 9, Some(2), 300), (2, false));
+        assert_eq!(times_asked(&mut asked, 9, Some(2), 301), (3, true));
     }
 }
 

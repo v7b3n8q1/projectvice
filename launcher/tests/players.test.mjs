@@ -51,12 +51,15 @@ test('play time, the last day and the average read naturally in every size', asy
   globalThis.document ??= { documentElement: {} }
   await setLanguage('en', null)
   const now = new Date(2026, 11, 26, 0, 30).getTime()
-  const at = (totalSeconds, lastPlayed, lastFps = 0) => statsText({ achievements: [{ id: '1', unlocked: 5, progress: 100 }, { id: '2', unlocked: 0, progress: 3 }], saves: 0,
-    stats: { totalSeconds, lastPlayed: lastPlayed / 1000, lastSeconds: 0, lastFps } }, t, 'en', now)
-  assert.deepEqual(at(0, 0), { time: '—', last: '—', fps: '—', unlocked: 1, total: 55 })
+  const at = (totalSeconds, lastPlayed, lastFps = 0, lastSlowFps = undefined) => statsText({ achievements: [{ id: '1', unlocked: 5, progress: 100 }, { id: '2', unlocked: 0, progress: 3 }], saves: 0,
+    stats: { totalSeconds, lastPlayed: lastPlayed / 1000, lastSeconds: 0, lastFps, lastSlowFps } }, t, 'en', now)
+  assert.deepEqual(at(0, 0), { time: '—', last: '—', fps: '—', slow: '—', unlocked: 1, total: 55 })
   assert.equal(at(20, now).time, '1 min')
   assert.equal(at(51120, now, 29.3).time, '14.2 h')
   assert.equal(at(51120, now, 29.3).fps, '29 FPS')
+  // Statistics kept before 0.3.1 have no slowest moments.
+  assert.equal(at(51120, now, 29.3).slow, '—')
+  assert.equal(at(51120, now, 29.3, 22.4).slow, '22 FPS')
   assert.equal(at(400 * 3600 + 900, now).time, '400 h')
   assert.equal(at(60, now).last, 'today')
   // Forty minutes ago, but before midnight.

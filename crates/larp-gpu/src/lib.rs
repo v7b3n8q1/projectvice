@@ -24,6 +24,8 @@ mod allocators;
 mod heappass;
 mod askwhy;
 mod texheap;
+#[cfg(test)]
+mod formbench;
 mod barriers;
 mod byteviews;
 mod cullfirst;
@@ -96,6 +98,7 @@ pub mod fence;
 pub mod frame;
 pub mod frametimes;
 pub mod hdr;
+pub mod hold;
 mod finals;
 pub mod cardzones;
 mod fillclose;

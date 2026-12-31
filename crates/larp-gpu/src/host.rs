@@ -12441,6 +12441,14 @@ impl HostList {
         let Some(rest) = copy.rest() else { return };
         let wanted = legal_for(copy.flags(), wanted);
         let to = if wanted & !rest == 0 { rest } else { wanted };
+        // Target, unordered access, depth, copy and resolve destination: other handles may show the same texture
+        // (`crate::mips` `same`). The title was never seen to do it.
+        if wanted & (0x4 | 0x8 | 0x10 | 0x400 | 0x1000) != 0 {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                tracing::warn!(wanted, "a loaded texture is written by a list: others of the same picture change with it (LARP_SAME_TEXTURES=0 gives each its own; said once)");
+            }
+        }
         let from = {
             self.mark_dirty(DIRTY_AWAY);
             let mut away = self.away.lock().unwrap_or_else(|e| e.into_inner());
@@ -14986,6 +14994,9 @@ impl Meter {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
             crate::frametimes::note((now - before).as_micros() as u64);
+            if !crate::pipeline::startup_active() {
+                crate::hold::presented(dt_us, frame_draws);
+            }
             let thresh = hitch_threshold_us();
             if thresh > 0 && u64::from(dt_us) >= thresh && !crate::pipeline::startup_active() {
                 // Samples overlap across workers and nested waits. They

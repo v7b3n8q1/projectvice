@@ -144,7 +144,7 @@ pub use lower::{
 };
 pub use lower::{
     bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd,
-    loop_exit_enabled, loop_tails_enabled, set_host_amd, uniform_first_lane_enabled,
+    lane_bits_stay, nests_joins, places_values, loop_exit_enabled, loop_tails_enabled, set_host_amd, uniform_first_lane_enabled,
 };
 pub use lower::{
     host_is_rdna2, host_is_rdna4, host_is_wine, set_host_rdna2, set_host_rdna4, set_host_wine,

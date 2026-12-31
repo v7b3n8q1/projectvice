@@ -64,6 +64,9 @@ use crate::emit::shader::{
 
 mod amd_branches;
 mod guarded;
+mod nests;
+mod place;
+mod regions;
 use amd_branches::AmdBranches;
 
 /// Dead-code elimination.
@@ -1825,6 +1828,15 @@ impl Module {
             .name
             .starts_with("dx.op.cbufferLoadLegacy.")
             && args.get(2).is_some_and(|&idx| self.int_k(idx).is_some())
+    }
+
+    /// Whether the instruction joins two of a lane's truths (`and`, `or`, `xor` of `i1`).
+    /// The RX 6000 driver turns one read from another block into a value per lane and back
+    /// (Coroq, `COROQ_AMD_LOCAL_LANE_BITS`); making it again costs one scalar instruction.
+    fn lane_bit(&self, i: u32) -> bool {
+        let inst = &self.insts[i as usize];
+        matches!(inst.op, Op::Bin(Bin::And | Bin::Or | Bin::Xor, ..))
+            && matches!(self.types[inst.ty.0 as usize], TypeDef::Int(1))
     }
 
     fn is_pressure_local_op(&self, i: u32) -> bool {
@@ -7090,6 +7102,8 @@ impl Module {
         let mut known = InstSet::default();
         let mut known_undo: Vec<(u64, u32)> = Vec::new();
         let mut local_known = InstSet::default();
+        // (RX 6000: a lane's true or false stays in the block that makes it.)
+        let bits_stay = crate::emit::lane_bits_stay();
         let mut known_dom_loads: FxHashMap<Key, V> = FxHashMap::default();
         let mut dom_loads_undo: Vec<Key> = Vec::new();
         // The reads of the block being walked since its last store.
@@ -7263,6 +7277,7 @@ impl Module {
                         }
                         CseScope::AllBlockLocal => true,
                     };
+                    let keep_local = keep_local || (bits_stay && self.lane_bit(i));
                     if keep_local {
                         if let Lookup::Hit(first) = local_known.get_or_insert(&ctx, i)
                             && !kinds_apart(&index_kinds, i, first)
@@ -8533,6 +8548,21 @@ impl Module {
 
     fn drop_dead_insts(&mut self, effects: &[Effect]) -> Vec<bool> {
         let reached = self.reached();
+        let live = self.live_insts(effects, &reached);
+        for (b, blk) in self.blocks.iter_mut().enumerate() {
+            if reached[b] {
+                blk.body.retain(|&i| live[i as usize]);
+                blk.phis.retain(|&i| live[i as usize]);
+            } else {
+                blk.body.clear();
+                blk.phis.clear();
+            }
+        }
+        reached
+    }
+
+    /// Per instruction: whether it has an effect, decides a branch, or is read by one that does.
+    fn live_insts(&self, effects: &[Effect], reached: &[bool]) -> Vec<bool> {
         let mut live = vec![false; self.insts.len()];
         let mut work: Vec<u32> = Vec::new();
         let mark = |live: &mut [bool], work: &mut Vec<u32>, v: V| {
@@ -8561,16 +8591,7 @@ impl Module {
                 mark(&mut live, &mut work, v)
             });
         }
-        for (b, blk) in self.blocks.iter_mut().enumerate() {
-            if reached[b] {
-                blk.body.retain(|&i| live[i as usize]);
-                blk.phis.retain(|&i| live[i as usize]);
-            } else {
-                blk.body.clear();
-                blk.phis.clear();
-            }
-        }
-        reached
+        live
     }
 
     /// Reassociates `add(other, or/add(base, k))` into `or(add(other, base), k)`
@@ -15700,15 +15721,31 @@ mod pr3145_tests {
     use super::*;
 
     /// `main` with one block and a function of each kind of effect.
-    struct Kit {
-        m: Module,
-        b: usize,
+    pub(super) struct Kit {
+        pub(super) m: Module,
+        pub(super) b: usize,
         pure: V,
-        reads: V,
-        writes: V,
+        pub(super) reads: V,
+        pub(super) writes: V,
     }
 
-    fn kit() -> Kit {
+    /// Six sets of inputs for [`run`]: zeros, small, large, and three of any bits.
+    pub(super) fn inputs_of(seed: u64) -> Vec<Vec<u32>> {
+        (0..6u32)
+            .map(|n| {
+                (0..7u32)
+                    .map(|i| match n {
+                        0 => 0,
+                        1 => i,
+                        2 => u32::MAX - i,
+                        _ => (seed as u32 ^ n).wrapping_mul(0x9E37_79B9).rotate_left(i * 5) ^ (i << 28),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    pub(super) fn kit() -> Kit {
         let mut m = Module::default();
         let i32t = m.int(32);
         let void = m.void();
@@ -16837,7 +16874,7 @@ mod pr3145_tests {
 
     /// Runs `m` on `inputs`: the stores it makes, in order (and how it
     /// ended). Reads a value before its definition ran: a panic.
-    fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
+    pub(super) fn run(m: &Module, inputs: &[u32]) -> Vec<(String, Vec<u64>)> {
         let mut vals: Vec<Option<u64>> = vec![None; m.insts.len()];
         let mut memory = [0u64; 16];
         let mut trace = Vec::new();
@@ -17266,7 +17303,7 @@ mod pr3145_tests {
         }
     }
 
-    fn random_program(seed: u64) -> Module {
+    pub(super) fn random_program(seed: u64) -> Module {
         let mut k = kit();
         let i32t = k.m.int(32);
         let fty = k.m.func_ty(i32t, vec![i32t, i32t]);

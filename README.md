@@ -16,18 +16,22 @@
 > [!IMPORTANT]
 > **No game files are included.** You need your own legally owned copy. ProjectVice is not affiliated with the game's publisher.
 
-## New in 0.3.0
+## New in 0.3.1
 
-- **Meant to crash less in long sessions.** Thirteen more faults of the game's own code are corrected before it starts.
-- **Video memory that is free gets used again.** After a full card, the game no longer keeps up to 1 GB closed without need.
-- **Lighter fog and clouds** on RX 6000 cards with 8 GB, meant to help the rate in rain.
+- **8 GB cards: sharper textures in long sessions.** Free video memory is used down to 512 MB. Before, textures could stay blurry with over 1 GB unused.
+- **Fewer crashes and stops.** Four more faults of the game's own code are corrected.
+- **Busy crowds:** ray tracing gets more memory, so its structures are not thrown out and built again in every frame.
+- **New option:** hold the frame rate in heavy places by drawing less of what is far away. Off by default.
+
+> [!IMPORTANT]
+> **The first start prepares all shaders again.** It can take up to about 40 minutes, longer on a slower PC. After that, starts are fast again.
 
 > [!WARNING]
-> **This version may have bugs.** It changes a lot inside the game and has only been played briefly. If something is wrong, click the version number in the launcher and choose **Undo the last update**, then tell me what happened.
+> **This version may have bugs.** It has been played for about 45 minutes in all, on one RX 6600. If something is wrong, click the version number in the launcher and choose **Undo the last update**, then tell me what happened.
 
 Still open: when 8 GB of video memory is full to the brim, the rate can fall for a while, until the memory is brought back.
 
-On 0.2.0? The launcher offers this version by itself.
+On 0.2.0 or 0.3.0? The launcher offers this version by itself.
 
 ## What it has
 
@@ -65,8 +69,10 @@ Developed and tested on a Radeon RX 6600 with a Ryzen 5 5600. Other cards may wo
 - **The rate falls and stays down:** video memory is probably full. Wait half a minute, then restart Windows if it has been running for days, and close other programs that use the card. If that is not enough, lower the texture detail or the draw distance, or use a lower frame generation multiplier.
 - **Objects are missing in reflections or shadows:** add `LARP_RT_REBUILD_SAME` = `1` to the custom variables in the launcher.
 - **Shadows of lamps flicker:** add `LARP_TWIN_PAGES` = `0`.
+- **Things or their shadows appear late in busy places:** if you turned on **Hold the frame rate in heavy places** (Settings, Graphics), turn it off. It is off by default.
 - **Fog or clouds look blocky or flicker:** add `LARP_LIGHT_FOG` = `0`.
 - **The game crashes where 0.2.0 did not:** add `LARP_TITLE_FIXES` = `0` and tell me.
+- **The rate falls after a long time and stays down, or the game stutters a lot:** add `LARP_REAL_ROOM` = `0`.
 - **A new version is worse for you:** click the version number in the launcher, then **Undo the last update**.
 
 When you report a problem, say which card and version you have, and attach `logs\launcher.log`.

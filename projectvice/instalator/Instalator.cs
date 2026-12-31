@@ -24,8 +24,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("ProjectVice")]
 [assembly: AssemblyCompany("zariusz")]
 [assembly: AssemblyCopyright("GPL-3.0")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.3.1.0")]
+[assembly: AssemblyFileVersion("0.3.1.0")]
 #if UNINSTALLER
 [assembly: AssemblyTitle("ProjectVice Uninstall")]
 #else
@@ -34,7 +34,7 @@ using Microsoft.Win32;
 
 static class Program
 {
-    public const string Version = "0.3.0";
+    public const string Version = "0.3.1";
     public const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectVice";
     public const string Manifest = "installed.txt";
 

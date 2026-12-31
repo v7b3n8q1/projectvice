@@ -41,6 +41,7 @@ const RES_HUDLESS_COLOR: u32 = 0;
 const RES_DEPTH: u32 = 1;
 const RES_MOTION_VECTOR: u32 = 2;
 const RV_ONLY_NOW: u32 = 1;
+const RV_UNTIL_NEXT_PRESENT: u32 = 0;
 const UI_MODE_BACKBUFFER_HUDLESS: u32 = 4;
 const LOG_WARNING: u32 = 2;
 const XELL_SIMULATION_START: u32 = 0;
@@ -646,12 +647,15 @@ pub(crate) fn tag(
     }
     let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| ResourceData {
         kind,
-        validity: RV_ONLY_NOW,
+        validity: if kind != RES_HUDLESS_COLOR && shares_inputs() { RV_UNTIL_NEXT_PRESENT } else { RV_ONLY_NOW },
         base: [0, 0],
         size,
         resource: res.as_raw(),
         incoming_state: state.0,
     };
+    if shares_inputs() {
+        keep_inputs(input.kept.clone());
+    }
     let rest = crate::dlssfg::XEFG_INPUT_STATE;
     let (view, projection) = input.camera.map_or((IDENTITY, IDENTITY), |(v, p)| (flat(v), flat(p)));
     let constants = FrameConstants {
@@ -707,6 +711,27 @@ fn live_multiplier(started: u32, start: u32, live: u32, follows: &mut bool) -> u
         0
     } else {
         (live + 1).min(MOST_MULTIPLIER)
+    }
+}
+
+/// `LARP_XESS_SHARED_INPUTS=1` (off unless asked for: not measured yet): Intel's library reads our copies of the depth and
+/// the motion vectors where they are, in place of copying them once more into textures of its own at each frame. They rest
+/// in one state and are kept from being written for [`KEPT_INPUTS`] frames; the picture still has to be copied, as the
+/// title draws into it again.
+fn shares_inputs() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_XESS_SHARED_INPUTS").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Frames whose inputs Intel's library may still read: more than its generated frames lie behind.
+const KEPT_INPUTS: usize = 4;
+static KEPT: Mutex<std::collections::VecDeque<std::sync::Arc<crate::dlssfg::InputCopies>>> = Mutex::new(std::collections::VecDeque::new());
+
+fn keep_inputs(pair: std::sync::Arc<crate::dlssfg::InputCopies>) {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    kept.push_back(pair);
+    while kept.len() > KEPT_INPUTS {
+        kept.pop_front();
     }
 }
 
@@ -888,3 +913,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&exe_dir);
     }
 }
+
+#[cfg(test)]
+mod bench_tests;

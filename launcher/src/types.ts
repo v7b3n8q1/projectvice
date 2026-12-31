@@ -230,7 +230,7 @@ export interface Achievement {
 }
 
 export interface PlayerRecord {
-  stats: { totalSeconds: number; lastPlayed: number; lastSeconds: number; lastFps: number }
+  stats: { totalSeconds: number; lastPlayed: number; lastSeconds: number; lastFps: number; lastSlowFps?: number }
   achievements: Achievement[]
   saves: number
 }

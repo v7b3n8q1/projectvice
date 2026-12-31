@@ -449,6 +449,14 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
+    // What VODKA's pack puts beside programs whose bindings its engine gives another way. This one has no use for them:
+    // no container of theirs is refused for it here, only where the program is made.
+    let (elsewhere, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        .into_iter()
+        .partition(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["cbvs", "srvs", "tsrvs", "tuavs"].contains(&e)));
+    if !elsewhere.is_empty() {
+        tracing::debug!(files = elsewhere.len(), "shader replacements: binding lists of another engine passed over");
+    }
     for path in paths {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|n| retired(n)) {
             tracing::info!(file = %path.display(), "shader replacement {name} is retired; the translation is used");

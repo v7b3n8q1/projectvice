@@ -171,6 +171,7 @@ pub const SMALL_RDNA2_MEMORY_ENV: &[(&str, &str)] = &[
 ];
 
 /// Also on there by default: fog and clouds in fewer pixels, for the rate on a wet night (`LARP_LIGHT_FOG=0`: whole).
+/// Not the shorter draw distance in heavy places (`LARP_HOLD_RATE`): small things and their shadows came in late.
 pub const SMALL_RDNA2_PICTURE_ENV: &[(&str, &str)] = &[("LARP_LIGHT_FOG", "1")];
 
 /// What else is on by default for a card with these memory variables.

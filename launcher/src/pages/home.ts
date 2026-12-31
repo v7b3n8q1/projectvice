@@ -23,7 +23,7 @@ function renderHome(): string {
 
 export function renderHomeStats(): string {
   const stats = statsText(playerStats(activePlayer().id), t, getLanguage())
-  const facts: [string, string][] = [['Play time', stats.time], ['Last played', stats.last], ['Average', stats.fps]]
+  const facts: [string, string][] = [['Play time', stats.time], ['Last played', stats.last], ['Average', stats.fps], ['Slowest moments', stats.slow]]
   const { unlocked, total } = stats
   return facts.map(([label, value]) => `<div><dt>${tx(label)}</dt><dd>${esc(value)}</dd></div>`).join('') +
     `<button type="button" class="home-cup" data-tab="Achievements">${drawn.cup}<span><dt>${tx('Achievements')}</dt><dd>${unlocked}${total ? ' / ' + total : ''}${

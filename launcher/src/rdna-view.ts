@@ -60,6 +60,29 @@ export const diagnosticPresets: { key: string; value: string; label: string; des
   { key: 'LARP_KILLS_GO_ON', value: '0', label: 'Disable Kills-Go-On', description: 'Reverts an AMD shader workaround that keeps discarded pixel lanes running. May help GPU crashes, but can bring back jagged foliage edges.' },
 ]
 
+/** The variable that holds the rate in heavy places (`larp-gpu` `hold.rs`); unset or 0: off. */
+export const HOLD_RATE = 'LARP_HOLD_RATE'
+
+/** Graphics → Detail: the rate held in heavy places. A rate typed under Diagnostics is offered too. */
+export function renderHoldRate(): string {
+  const set = state.config.launch.customEnv?.[HOLD_RATE] ?? ''
+  const current = set === '0' ? '' : set
+  const rates = ['30', '40', '60']
+  const typed = current && !rates.includes(current) ? [current] : []
+  const options: [string, string][] = [['', t('Off')], ...[...rates, ...typed].map((rate): [string, string] => [rate, t('{0} FPS', rate)])]
+  return `<div class="setting-row" data-row-key="holdRate">
+    <div class="setting-info">
+      <div class="setting-label-row"><span class="setting-label">${tx('Hold the frame rate in heavy places')}</span></div>
+      <p class="setting-desc">${tx('Where the rate falls under the chosen one, the draw distance gets shorter step by step and fewer people and cars appear. All of it comes back when the place gets lighter. Small things and their shadows may then come into view later.')}</p>
+    </div>
+    <div class="setting-control-cell">
+      <select class="select-native" data-hold-rate aria-label="${tx('Hold the frame rate in heavy places')}"${state.updateInstalling ? ' disabled' : ''}>
+        ${options.map(([value, label]) => `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(label)}</option>`).join('')}
+      </select>
+    </div>
+  </div>`
+}
+
 /** The Advanced → Diagnostics rows: presets, the variables set, and a new one. */
 export function renderCustomEnv(): string {
   const env = state.config.launch.customEnv ?? {}

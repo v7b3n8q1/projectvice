@@ -577,7 +577,7 @@ pub(crate) struct Dispatched {
 
 /// Our copies of a frame's depth and motion vectors. Whoever names them in
 /// a list holds a share until the list has run.
-struct InputCopies {
+pub(crate) struct InputCopies {
     depth: ID3D12Resource,
     vectors: ID3D12Resource,
     made_for: [D3D12_RESOURCE_DESC; 2],
@@ -866,6 +866,8 @@ pub(crate) fn submitted(lists: &[This]) {
 
 /// What XeSS frame generation ([`crate::xefg`]) takes of the frame the title presents next.
 pub(crate) struct XefgInputs {
+    /// The pair they are of: not written again while this is held.
+    pub(crate) kept: Arc<InputCopies>,
     pub(crate) depth: ID3D12Resource,
     pub(crate) vectors: ID3D12Resource,
     pub(crate) vectors_size: [u32; 2],
@@ -887,6 +889,7 @@ pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
         .and_then(|c| View::of(c, &i))
         .map(|v| (single(&v.from_world), single(&v.to_clip)));
     Some(XefgInputs {
+        kept: i.copies.clone(),
         depth: i.copies.depth.clone(),
         vectors: i.copies.vectors.clone(),
         vectors_size: i.vectors_size,

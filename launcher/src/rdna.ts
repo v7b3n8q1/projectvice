@@ -12,7 +12,7 @@ import { neuralLookFields } from './controls'
 import { settingValue } from './render'
 import { state } from './state'
 import type { NrStatus, PresetApplyReply, Values } from './types'
-import { activeTierId, displayToken, presetUi } from './rdna-view'
+import { activeTierId, displayToken, HOLD_RATE, presetUi } from './rdna-view'
 import { esc } from './ui'
 import { views } from './views'
 
@@ -260,6 +260,13 @@ export function handleRdnaChange(
       return true
     }
     void saveEnv({ ...envCopy(), [key]: target.value }, `${key}=${target.value}`)
+    return true
+  }
+  if (target.dataset.holdRate !== undefined) {
+    const env = envCopy()
+    if (target.value) env[HOLD_RATE] = target.value
+    else delete env[HOLD_RATE]
+    void saveEnv(env, t('Hold the frame rate in heavy places'))
     return true
   }
   if (target.dataset.hookToggle && target instanceof HTMLInputElement) {

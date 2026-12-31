@@ -168,8 +168,12 @@ mod tests {
     use super::*;
     use windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS;
 
+    /// [`enable`] sets the one base for the process: the two tests that call it take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_guard_is_on_for_the_known_title_alone_unless_it_is_turned_off() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         for on in [None, Some(""), Some("1"), Some("on")] {
             assert!(crate::crash::default_on(on), "{on:?}");
         }
@@ -181,6 +185,7 @@ mod tests {
 
     #[test]
     fn recovers_only_the_captured_parachute_call() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let offset = DISPATCH_RVA - FAULT_RVA;
         let mut image = vec![0u8; offset + DISPATCH_CODE.len()];
         image[..FAULT_CODE.len()].copy_from_slice(&FAULT_CODE);

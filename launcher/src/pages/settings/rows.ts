@@ -18,7 +18,7 @@ import { renderSoundSample } from '../../achievement-sound'
 import { renderPanelPlace } from './panel-place'
 import { renderPresetRow, consoleField, renderConsoleProfileControl } from './presets'
 import type { Section } from './sections'
-import { renderCustomEnv, renderNeuralModel, renderNeuralReset } from '../../rdna-view'
+import { renderCustomEnv, renderHoldRate, renderNeuralModel, renderNeuralReset } from '../../rdna-view'
 
 function renderAppearanceSection(): string {
   const active = detectActivePreset(state.config.theme)
@@ -110,6 +110,7 @@ function fields(keys: string[], filtering = false): string {
       case 'achievementSample': return renderSoundSample()
       case 'panel_position': return renderFieldByKey(key) + renderPanelPlace()
       case 'customEnv': return renderCustomEnv()
+      case 'holdRate': return renderHoldRate()
       case 'neuralModel': return state.definitions.has('neural_rendering') ? renderNeuralModel() : ''
       case 'neuralReset': return state.definitions.has('neural_style') ? renderNeuralReset() : ''
       case 'preset': return renderPresetRow()

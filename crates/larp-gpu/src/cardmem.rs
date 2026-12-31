@@ -141,6 +141,14 @@ static BROUGHT_AT: AtomicU64 = AtomicU64::new(0);
 /// How long the system's count may take to show what was brought back, in milliseconds.
 const BROUGHT_SETTLES_MS: u64 = 2000;
 
+/// The budget the layer goes by where the system's is `system`: that, or more where the card itself has it free
+/// (`crate::cardfree`), and never more than the launch asked for.
+fn budget_of(system: u64) -> u64 {
+    let budget = crate::cardfree::lifted(system);
+    let asked = ASKED.load(Relaxed);
+    if asked == 0 { budget } else { budget.min(asked) }
+}
+
 /// A repair brought `bytes` back to the card, whose use was `used` under a budget of `system`. What of it lies past
 /// the target is not taken for a card too full: it was the repair's own doing, and thinning the textures for it and
 /// refusing them room would undo it.
@@ -148,9 +156,7 @@ pub(crate) fn brought_back(bytes: u64, used: u64, system: u64) {
     if !room_back() {
         return;
     }
-    let asked = ASKED.load(Relaxed);
-    let budget = if asked == 0 { system } else { system.min(asked) };
-    let target = Figures { budget, system, used }.target();
+    let target = Figures { budget: budget_of(system), system, used }.target();
     BROUGHT_AT.store(crate::host::now_ms(), Relaxed);
     BROUGHT.fetch_max((used + bytes).saturating_sub(target).min(BROUGHT.load(Relaxed) + bytes), Relaxed);
 }
@@ -164,7 +170,7 @@ fn still_brought(brought: u64, used: u64, target: u64) -> u64 {
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
-    /// The budget: the system's, or the launch's where that is lower.
+    /// The budget: the system's (or more, [`budget_of`]), or the launch's where that is lower.
     pub(crate) budget: u64,
     /// The system's own budget.
     pub(crate) system: u64,
@@ -229,9 +235,8 @@ fn refresh_look(l: &mut Look) {
     if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
         return;
     }
-    let asked = ASKED.load(Relaxed);
     l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
+        budget: budget_of(system),
         system,
         used,
     });
@@ -434,6 +439,9 @@ pub(crate) const MOST_PRESSURE: u32 = 4;
 const CARD_OVER_MOST: u32 = 2;
 const RAISE_FRAMES: u32 = 8;
 const LOWER_FRAMES: u32 = 450;
+/// The calm asked for while the card has [`ROOM_FOR_DETAIL`], never doubled: what comes back fits. (With the doublings a
+/// level took three minutes at 20 frames a second, and the textures stayed thinned with 1.4 GB of the card free.)
+const LOWER_FRAMES_ROOM: u32 = 150;
 const BOUNCE_FRAMES: u32 = 300;
 const MOST_BOUNCES: u32 = 3;
 
@@ -503,7 +511,8 @@ impl Pressure {
             return None;
         }
         self.calm += 1;
-        if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
+        let calm = if s.card_room && crate::cardfree::real_room() { LOWER_FRAMES_ROOM } else { LOWER_FRAMES << self.bounces };
+        if self.level > 0 && self.calm >= calm {
             self.calm = 0;
             self.level -= 1;
             self.since_lower = 0;
@@ -640,6 +649,7 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
     let [twins, twins_whole, twins_held, twins_kept, twins_lost] = crate::twinpages::figures();
     let [upscaler, generator] = crate::libmem::taken_mb();
     let [rt_asked, rt_same, rt_passed, rt_unread] = crate::rt::rehydrates_taken();
+    let same = crate::mips::same_textures().unwrap_or_default();
     tracing::info!(
         twins,
         twins_whole_mb = twins_whole,
@@ -664,8 +674,14 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         free_in_layer_heaps_mb = free,
         card_mb = mb(f.used.saturating_sub(HELD_BACK.load(Relaxed))),
         over_by_repair_mb = BROUGHT.load(Relaxed) >> 20,
+        same_textures = same[0],
+        same_saved_mb = mb(same[1]),
+        same_taken = same[2],
+        same_taken_mb = mb(same[3]),
         held_back_mb = mb(HELD_BACK.load(Relaxed)),
         budget_mb = mb(f.budget),
+        system_budget_mb = mb(f.system),
+        card_to_spare_mb = ?crate::cardfree::to_spare().map(mb),
         target_mb = mb(f.target()),
         heaps_mb = mb(heaps),
         taken_mb = mb(taken),
@@ -1093,6 +1109,16 @@ mod tests {
         assert_eq!(levels, [3, 2, 1, 0]);
         // Refused again it thins as before, room or not.
         assert_eq!(run(&mut p, Sample { card_room: true, ..PRESSED }, RAISE_FRAMES), [1]);
+    }
+
+    #[test]
+    fn detail_comes_back_soon_where_the_card_has_room_whatever_came_before() {
+        let mut p = Pressure { level: 4, bounces: MOST_BOUNCES, ..Pressure::default() };
+        let room = Sample { refused: 0, pool_milli: 640, card_over: false, card_over_budget: false, card_room: true };
+        assert_eq!(run(&mut p, room, LOWER_FRAMES_ROOM * 4), [3, 2, 1, 0]);
+        // Without that room it waits as long as before.
+        let mut p = Pressure { level: 4, bounces: MOST_BOUNCES, ..Pressure::default() };
+        assert!(run(&mut p, Sample { card_room: false, ..room }, (LOWER_FRAMES << MOST_BOUNCES) - 1).is_empty());
     }
 
     #[test]

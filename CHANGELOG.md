@@ -1,5 +1,32 @@
 # Changelog
 
+## ProjectVice 0.3.1
+
+Played for some 45 minutes in all in the game's world on an RX 6600, in three sessions, without a crash. The last build kept its textures at full detail all through; it has not been through a long fight in the city centre yet. No gain in the rate has been measured. **The first start after the update prepares all shaders again**: about half an hour on a Ryzen 5 5600. The launcher's **Undo the last update** goes back to the version before.
+
+- Changing an option that touches no shader (`LARP_HOLD_RATE`, `LARP_LIGHT_FOG`, `LARP_VRAM_REPAIR` and others of memory and fog) no longer has all shaders prepared anew.
+- **Heavy places: less is drawn of what is far away while the rate is under 30** (`LARP_HOLD_RATE`, a rate from 20 to 60; off by default, because small things and their shadows can come into view late). In the city a thousand more draws cost an RX 6600 some 1.1 ms a frame. In four steps the draw distance goes down to half of the player's, and fewer people and cars are let in; the frame generation stays as the player has it. (Every frame XeSS makes costs that card 3.6 ms at 1080p: 3.5 at 2x, 7.2 at 3x, 11.0 at 4x, measured.) It all comes back when the place gets lighter. Where it gains nothing, the picture is given back and left alone for a while. The log says each step.
+- Launcher: that rate is a setting (Graphics, Detail: Hold the frame rate in heavy places). The start screen also shows the slowest moments of the last game, the mean of its slowest tenth.
+- **The launcher no longer asks another project's page for shaders at every start.** The page is closed; while it was open, newer ones from there would have replaced those that come with ProjectVice.
+- **Three more faults of the game's own code are corrected** (`freed_too_soon` in `LARP_TITLE_FIXES`): a shader freed as a graphics option changes while it is still drawn with, a list of uploads run past its end after a teleport, a request emptied while its lock was waited for. Found and mended by CLANCY, read in WingVIn 0.1.21 (GPL-3.0-or-later).
+- **The game no longer ends after a few very slow frames in a row** (`frame_stall` in `LARP_TITLE_FIXES`). Its own watch then stops for a debugger, which a console does not have; players with cards of 6 and 8 GB met it when memory ran short. From Darner (trustno1-coder, GPL-3.0-or-later).
+- **Crowds: ray tracing structures may take 500 MB in place of 250 at Low, and at Medium with Series S's settings** (`LARP_RT_ROOM=0`: as before). Past the old limit the game threw structures out and built them anew in every frame. On an RTX 3070 with 8 GB a crowded airport went from 25.7 to 29.9 frames a second; not measured on a Radeon, and of no help where the card itself is the limit. The log says how much is in use. From Darner (Avngr001) by way of Tequila (BadmanMassive), GPL-3.0-or-later.
+- **Radeon RX 6000 with 8 GB: the card counts as full when it is full** (`LARP_REAL_ROOM=0`: as before). The engine went by the budget Windows gives, and a memory repair kept up to 1 GB more free: textures stayed thinned for minutes with 1.4 GB of the card unused. It now asks how much is really free, uses it down to 512 MB, and gives the detail back sooner.
+- Off unless asked for, not measured yet: `LARP_XESS_SHARED_INPUTS=1`, XeSS reads the depth and motion vectors where they are instead of copying them once more.
+- Off unless asked for: `LARP_HOLD_RENDER=1` lets the render size go down one step too (Balanced to Performance) where that is not enough. The game makes its targets again for it, which may be seen as a short stop; once a minute at most.
+
+The next four change how the game's shaders are translated on an RX 6000 card, so they are prepared anew once after the update. None of them has been measured in the game.
+
+- **Radeon RX 6000: compute shaders with tangled branches come out shorter** (`LARP_NEST_JOINS`, 16 there by default, 0 turns it off). Where 16 or more ways of several depths lead to one place, AMD's compiler copied what follows for each depth. The branches now sit inside one another. Coroq, whose method it is, names four such shaders of the game, the light probes' among them, which compiled to about a third of its size.
+- **Radeon RX 6000: a value that several branches of a large compute shader need is made once** (`LARP_PLACE_VALUES`, 0 turns it off), where at least 3,000 instructions and a fifth of the shader go by it.
+- **Radeon RX 6000: true and false values stay within one block of a shader** (`LARP_LOCAL_LANE_BITS`, 0 turns it off): the card's driver made slow code of one read from another block.
+- **Radeon RX 6000: maximum, minimum, clamp and fraction take fewer instructions, and so does the console's own multiplication where neither factor can be infinite** (`LARP_RDNA_FLOAT`, 0 turns it off; the sum of 1, 2, 4 and 8 chooses). The card does them as the console does, and the instructions that made up for other cards are left out. The form Coroq gives the multiplication elsewhere was measured on an RX 6600 and took a fifth more time than the one used until now, so it is not used. The fast multiplication that gave black patches in the light is not used either. From Coroq (the Coroq contributors, GPL-3.0-or-later).
+- **Two loaded textures with the same content share one place on the card** (`LARP_SAME_TEXTURES=0`: as before). The log says how many and how many megabytes.
+- **Ray tracing: fewer structures are built twice.** One built again eight frames or more after the game first asked for it, from the same data, is the last build of it; before, there were always three. Helps where new places come into view.
+- The card's times (`LARP_CARD_TIMES`) name FSR. Its time, some 2.2 ms a frame of an RX 6600 with FSR 4 at 1080p, was shown under the last thing drawn before it, the depth of field: that is why the lighter depth of field never showed a gain.
+- The log no longer warns at every start of 16 files of the shader pack that are not meant for this engine.
+- Source: some 35 scripts that nothing uses are gone from the repository, and one unused function.
+
 ## ProjectVice 0.3.0
 
 New and only briefly played: some two minutes in the game's world on an RX 6600, without a crash, at about the rate of 0.2.0. A long session, rain and a card full to the brim are still to come, so there may be new faults. No gain in the rate has been measured. The launcher's **Undo the last update** goes back to 0.2.0.

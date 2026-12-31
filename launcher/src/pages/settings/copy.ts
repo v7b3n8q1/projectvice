@@ -380,6 +380,10 @@ export const settingCopy: Record<string, SettingCopy> = {
     description:
       'Captures the most debug info for a bug report: debug logs, D3D12 DRED and debug layer, stall dumps, full backtraces and crash minidumps. Lowers FPS.',
   },
+  holdRate: {
+    label: 'Hold the frame rate in heavy places',
+    description: 'Where the rate falls under the chosen one, the draw distance gets shorter step by step and fewer people and cars appear. All of it comes back when the place gets lighter. Small things and their shadows may then come into view later.',
+  },
   customEnv: {
     label: 'Custom Environment Variables',
     description: 'Extra variables for ProjectVice.exe. They come after the launcher\'s own, so they override them.',

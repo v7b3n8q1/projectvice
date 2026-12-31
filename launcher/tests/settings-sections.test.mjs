@@ -68,7 +68,7 @@ test('each editable launcher, title, path and binding setting has exactly one se
     'theme', 'palette', 'language', 'uiScale', 'version', 'experimental', 'keybinds', 'preset', 'driverProfile',
     'rememberWindowState', 'desktopShortcut',
     // vodka-rdna: the hardware-gated tier cards and the custom environment variables.
-    'graphicsPreset', 'customEnv', 'neuralModel', 'neuralReset',
+    'graphicsPreset', 'customEnv', 'holdRate', 'neuralModel', 'neuralReset',
     // The overlays' looks, from larp-hle's settings/panels.rs (settings.rs of the launcher).
     'panel_position', 'panel_style', 'panel_x', 'panel_y', 'menu_scale', 'overlay_opacity',
     'achievement_sound', 'achievement_volume', 'achievementSample',

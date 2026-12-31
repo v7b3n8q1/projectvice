@@ -98,7 +98,7 @@ impl PopulationState {
 
     fn effective_crowd(&self) -> f32 {
         if self.is_crowd_hooked() {
-            self.crowd()
+            self.crowd() * larp_gpu::hold::population()
         } else {
             1.0
         }
@@ -128,7 +128,7 @@ impl PopulationState {
 
     fn effective_traffic(&self) -> f32 {
         if self.is_traffic_hooked() {
-            self.traffic()
+            self.traffic() * larp_gpu::hold::population()
         } else {
             1.0
         }
@@ -172,6 +172,11 @@ pub fn mark_hooked(crowd: bool, traffic: bool) {
 /// Desired active-pool cap scale is clamped to `<= 1.0` so pool capacity is never exceeded.
 pub fn set_crowd(scale: Option<f32>) {
     STATE.set_crowd(scale);
+}
+
+/// What the rate held in heavy places leaves of people and cars has changed (`larp_gpu::hold`).
+pub(crate) fn held_changed() {
+    STATE.sync_targets();
 }
 
 /// Current requested pedestrian crowd density multiplier.

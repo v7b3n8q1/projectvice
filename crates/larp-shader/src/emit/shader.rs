@@ -1054,6 +1054,9 @@ impl Shader {
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
             self.m.optimise(passes);
+            if self.threads.is_some() && self.mesh.is_none() && super::places_values() {
+                self.m.place_values(passes);
+            }
             if (self.threads.is_some() || self.pixel)
                 && self.mesh.is_none()
                 && self.geometry.is_none()
@@ -1533,6 +1536,12 @@ impl Shader {
         // to one join, as DXC writes them; before the latches are made one)
         if super::join_edges() {
             self.m.skip_empty_edges();
+        }
+        if self.threads.is_some()
+            && self.mesh.is_none()
+            && let Some(wide) = super::nests_joins()
+        {
+            self.m.nest_joins(wide);
         }
         if super::loop_tails_enabled() {
             self.m.duplicate_loop_tails();

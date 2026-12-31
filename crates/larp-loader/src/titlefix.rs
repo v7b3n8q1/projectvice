@@ -3,6 +3,8 @@
 //! Each of the fixes below is a file of its own and says what goes wrong. They are PengVIn's (0.3.3, 868b0c8,
 //! GPL-3.0-or-later), taken over with their bytes and places as they are; this file is ours and gives them on Windows
 //! what they ask of PengVIn's Linux loader: near memory for a few instructions, and writes into the title's code.
+//! (`freed_too_soon` is CLANCY's, by way of WingVIn; `frame_stall` and `ray_room` are Darner's, the latter by way of
+//! Tequila.)
 //!
 //! A fix compares every byte it counts on first and leaves the title alone when one differs, so another build, or a
 //! hook of ours that got there first, costs the fix and nothing else. `LARP_TITLE_FIXES=0` leaves all of them out,
@@ -19,8 +21,11 @@ mod entity_components;
 mod entity_lookup;
 mod event_pool;
 mod fog;
+mod frame_stall;
+mod freed_too_soon;
 mod job_workers;
 mod leg_ik_bound;
+mod ray_room;
 mod scene_pool;
 mod script_shutdown_gc;
 mod secmo_colliders;
@@ -472,7 +477,7 @@ fn wanted(switch: Option<&str>, name: &str) -> bool {
 type Fix = (&'static str, unsafe fn(usize, usize) -> bool);
 
 /// In the order PengVIn has them.
-const FIXES: [Fix; 13] = [
+const FIXES: [Fix; 15] = [
     ("job_workers", |base, size| unsafe { job_workers::install(base, size) }),
     ("async_job_pool", |base, size| unsafe { async_job_pool::install(base, size) }),
     ("event_pool", |base, size| unsafe { event_pool::install(base, size) }),
@@ -486,6 +491,8 @@ const FIXES: [Fix; 13] = [
     ("secmo_colliders", |base, size| unsafe { secmo_colliders::install(base, size) } == secmo_colliders::Outcome::Placed),
     ("ccd_pair_lookup", |base, size| unsafe { ccd_pair_lookup::install(base, size) } == ccd_pair_lookup::Outcome::Placed),
     ("skeleton_bone_lookup", |base, size| unsafe { skeleton_bone_lookup::install(base, size) } == skeleton_bone_lookup::Outcome::Placed),
+    ("freed_too_soon", |base, size| unsafe { freed_too_soon::install(base, size) }),
+    ("frame_stall", |base, size| unsafe { frame_stall::install(base, size) }),
 ];
 
 /// Puts in the fixes `LARP_TITLE_FIXES` leaves in, for the one build they are for, and says which did not go in.
@@ -513,6 +520,8 @@ pub unsafe fn install(hash: &str, base: usize, size: usize) {
     tracing::info!(placed, not_placed = left.join(","), off = off.join(","), "title fixes");
     // SAFETY: the caller's promise.
     unsafe { fog::install(base, size) };
+    // SAFETY: the same.
+    unsafe { ray_room::install(base, size) };
     constants::watch(base);
 }
 

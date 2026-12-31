@@ -264,6 +264,8 @@ pub(crate) struct Stats {
     last_played: u64,
     last_seconds: u64,
     last_fps: f64,
+    /// The rate of the slowest tenth of that game.
+    last_slow_fps: f64,
 }
 
 fn stats_path(base: &Path, id: &str) -> PathBuf {
@@ -335,8 +337,15 @@ pub(crate) struct Session {
     elapsed: Duration,
     next_save: u64,
     /// The frame rates the game reported while its world was drawn.
-    rates: f64,
-    samples: u32,
+    rates: Vec<f64>,
+}
+
+/// The mean of `rates`, and that of its slowest tenth (one at least), to a tenth.
+fn mean_and_slowest(rates: &[f64]) -> Option<(f64, f64)> {
+    let mut sorted = rates.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mean = |part: &[f64]| (part.iter().sum::<f64>() * 10.0 / part.len() as f64).round() / 10.0;
+    (!sorted.is_empty()).then(|| (mean(&sorted), mean(&sorted[..sorted.len().div_ceil(10)])))
 }
 
 impl Session {
@@ -357,8 +366,7 @@ impl Session {
             last: (!wrapped).then_some(now),
             elapsed: Duration::ZERO,
             next_save: 60,
-            rates: 0.0,
-            samples: 0,
+            rates: Vec::new(),
         })
     }
 
@@ -377,8 +385,7 @@ impl Session {
             && let (Ok(rate), Ok(draws)) = (found[1].parse::<f64>(), found[2].parse::<u32>())
             && draws >= WORLD_DRAWS
         {
-            self.rates += rate;
-            self.samples += 1;
+            self.rates.push(rate);
         }
     }
 
@@ -397,17 +404,16 @@ impl Session {
             return false;
         }
         self.next_save = seconds + 60;
+        let (last_fps, last_slow_fps) =
+            mean_and_slowest(&self.rates).unwrap_or((self.before.last_fps, self.before.last_slow_fps));
         let stats = Stats {
             total_seconds: self.before.total_seconds.saturating_add(seconds),
             last_played: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
             last_seconds: seconds,
-            last_fps: if self.samples > 0 {
-                (self.rates * 10.0 / f64::from(self.samples)).round() / 10.0
-            } else {
-                self.before.last_fps
-            },
+            last_fps,
+            last_slow_fps,
         };
         serde_json::to_vec(&stats)
             .is_ok_and(|bytes| settings::atomic_write(&self.path, &bytes).is_ok())
@@ -521,6 +527,10 @@ mod tests {
         let path = stats_path(temp.path(), "one");
         let stats = load_stats(&path).unwrap();
         assert_eq!((stats.total_seconds, stats.last_seconds, stats.last_fps), (80, 80, 25.0));
+        assert_eq!(stats.last_slow_fps, 20.0);
+        let long: Vec<f64> = (1..=100).map(f64::from).collect();
+        assert_eq!(mean_and_slowest(&long), Some((50.5, 5.5)));
+        assert_eq!(mean_and_slowest(&[]), None);
         assert!(stats.last_played > 0);
 
         let mut again = Session::start(temp.path(), "one", Kind::Play, false, start).unwrap();
